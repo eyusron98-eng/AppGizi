@@ -42,7 +42,7 @@ export async function POST(request: Request) {
   const user = await getSessionUser();
   if (!user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   if (!canManageOrganizations(user.role)) {
-    return NextResponse.json({ error: "Akses ditolak" }, { status: 403 });
+    return NextResponse.json({ error: "Hanya Admin Pusat yang dapat menambahkan pengguna baru" }, { status: 403 });
   }
 
   try {
@@ -50,12 +50,6 @@ export async function POST(request: Request) {
     const parsed = createUserSchema.safeParse(body);
     if (!parsed.success) {
       return NextResponse.json({ error: parsed.error.issues[0]?.message || "Data pengguna tidak valid" }, { status: 400 });
-    }
-
-    if (user.role === "KEPALA_SPPG") {
-      if (parsed.data.role === "ADMIN_PUSAT" || parsed.data.sppgId !== user.sppgId) {
-        return NextResponse.json({ error: "Kepala SPPG hanya dapat membuat akun dalam SPPG sendiri" }, { status: 403 });
-      }
     }
 
     const passwordHash = await hashPassword(parsed.data.password);

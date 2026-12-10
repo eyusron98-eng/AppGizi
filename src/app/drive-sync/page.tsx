@@ -140,18 +140,21 @@ export default function DriveSyncPage() {
   });
   const [bulkSummaries, setBulkSummaries] = useState<BulkKitchenSummary[]>([]);
   const [bulkDone, setBulkDone] = useState(false);
+  const [userRole, setUserRole] = useState("");
   const stopBulkRef = useRef(false);
 
-  // Initial load: Drive folders + PostgreSQL foods & target groups
+  // Initial load: Auth role + Drive folders + PostgreSQL foods & target groups
   useEffect(() => {
     let cancelled = false;
     Promise.all([
+      fetch("/api/auth/me").then((r) => (r.ok ? r.json() : null)),
       fetch(`/api/drive-sync/folders?rootId=${encodeURIComponent(rootFolderId)}`).then((r) => r.json()),
       fetch("/api/foods").then((r) => (r.ok ? r.json() : { foods: [] })),
       fetch("/api/target-groups").then((r) => (r.ok ? r.json() : { targetGroups: [] })),
     ])
-      .then(([driveRes, foodsRes, tgRes]) => {
+      .then(([meRes, driveRes, foodsRes, tgRes]) => {
         if (cancelled) return;
+        if (meRes?.user?.role) setUserRole(meRes.user.role);
         if (driveRes.error) {
           setErrorMsg(driveRes.error);
         } else {
@@ -580,13 +583,14 @@ export default function DriveSyncPage() {
         )
       }
     >
-      {/* Bulk Auto-Verify Past Periods Card */}
+      {/* Bulk Auto-Verify Past Periods Card — Khusus Admin Pusat */}
+      {userRole === "ADMIN_PUSAT" && (
       <div className="bg-gradient-to-r from-[#0f291e] to-[#14422e] text-white rounded-2xl p-5 mb-6 space-y-3.5 shadow-sm">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
             <div className="inline-flex items-center gap-2 text-sm font-extrabold">
               <Zap className="h-4.5 w-4.5 text-amber-300" />
-              Verifikasi Otomatis Menu Periode Terlewat (Arsip Laporan SPPG)
+              Verifikasi Otomatis Menu Periode Terlewat (Khusus Admin Pusat)
             </div>
             <p className="text-xs text-emerald-100/85 mt-1 max-w-2xl">
               Memindai seluruh spreadsheet periode menu yang sudah lewat tanggalnya, menghitung nilai gizi PB &amp; PK sesuai standar Juknis BGN, dan menyimpannya langsung sebagai <strong className="text-white">Terverifikasi</strong>. File template/plastik/simulasi, tanggal mendatang, dan data yang sudah tercatat otomatis dilewati.
@@ -734,6 +738,7 @@ export default function DriveSyncPage() {
           </div>
         )}
       </div>
+      )}
 
       {/* Step 1: Google Drive Folder -> Spreadsheet -> Daily Tab Selector */}
       <div className="bg-white rounded-2xl border border-[#dfe5de] p-5 mb-6 space-y-4">

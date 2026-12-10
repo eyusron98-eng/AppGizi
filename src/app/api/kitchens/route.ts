@@ -38,7 +38,7 @@ export async function POST(request: Request) {
   const user = await getSessionUser();
   if (!user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   if (!canManageOrganizations(user.role)) {
-    return NextResponse.json({ error: "Hanya Admin Pusat atau Kepala SPPG yang dapat menambah dapur" }, { status: 403 });
+    return NextResponse.json({ error: "Hanya Admin Pusat yang dapat menambah dapur baru" }, { status: 403 });
   }
 
   try {
@@ -46,10 +46,6 @@ export async function POST(request: Request) {
     const parsed = createKitchenSchema.safeParse(body);
     if (!parsed.success) {
       return NextResponse.json({ error: parsed.error.issues[0]?.message || "Data dapur tidak valid" }, { status: 400 });
-    }
-
-    if (user.role === "KEPALA_SPPG" && user.sppgId !== parsed.data.sppgId) {
-      return NextResponse.json({ error: "Tidak dapat menambah dapur di SPPG lain" }, { status: 403 });
     }
 
     const kitchen = await prisma.kitchen.create({

@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
-import { canVerifyKitchenLogs, getSessionUser } from "@/lib/auth";
+import { getSessionUser } from "@/lib/auth";
 import {
   assertValidDriveId,
   listSpreadsheetTabs,
@@ -27,13 +27,14 @@ const bulkVerifySchema = z.object({
 /**
  * Verifikasi otomatis seluruh tab menu harian yang sudah terlewat periodenya (tanggal <= cutoffDate)
  * dari 1 spreadsheet Google Drive dapur sekaligus menggunakan batchGet.
+ * Khusus Admin Pusat.
  */
 export async function POST(request: Request) {
   const user = await getSessionUser();
   if (!user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-  if (!canVerifyKitchenLogs(user.role)) {
+  if (user.role !== "ADMIN_PUSAT") {
     return NextResponse.json(
-      { error: "Verifikasi massal hanya dapat dilakukan oleh Ahli Gizi (AG), Kepala SPPG, atau Admin Pusat" },
+      { error: "Verifikasi otomatis periode terlewat hanya dapat dilakukan oleh Admin Pusat" },
       { status: 403 }
     );
   }

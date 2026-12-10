@@ -87,7 +87,7 @@ export function isCenterLevel(role: UserRole): boolean {
 }
 
 export function canManageOrganizations(role: UserRole): boolean {
-  return role === "ADMIN_PUSAT" || role === "KEPALA_SPPG";
+  return role === "ADMIN_PUSAT";
 }
 
 export function canManageFoodAndRecipes(role: UserRole): boolean {
@@ -105,6 +105,10 @@ export function canCreateKitchenLogs(role: UserRole): boolean {
 
 export function canVerifyKitchenLogs(role: UserRole): boolean {
   return role === "ADMIN_PUSAT" || role === "KEPALA_SPPG" || role === "AHLI_GIZI";
+}
+
+export function canEditOrDeleteVerifiedLogs(role: UserRole): boolean {
+  return role === "ADMIN_PUSAT" || role === "AHLI_GIZI";
 }
 
 export function scopeSppgFilter(user: SessionUser, requestedSppgId?: string | null): string | undefined {

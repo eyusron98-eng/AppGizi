@@ -34,6 +34,7 @@ interface UserItem {
 }
 
 export default function OrganizationsPage() {
+  const [userRole, setUserRole] = useState("");
   const [sppgs, setSppgs] = useState<SppgItem[]>([]);
   const [users, setUsers] = useState<UserItem[]>([]);
   const [modal, setModal] = useState<"sppg" | "kitchen" | "user" | null>(null);
@@ -84,10 +85,12 @@ export default function OrganizationsPage() {
   useEffect(() => {
     let cancelled = false;
     Promise.all([
+      fetch("/api/auth/me").then((r) => (r.ok ? r.json() : null)),
       fetch("/api/sppg").then((r) => (r.ok ? r.json() : { sppgs: [] })),
       fetch("/api/users").then((r) => (r.ok ? r.json() : { users: [] })),
-    ]).then(([sRes, uRes]) => {
+    ]).then(([meRes, sRes, uRes]) => {
       if (cancelled) return;
+      if (meRes?.user?.role) setUserRole(meRes.user.role);
       const sList: SppgItem[] = sRes.sppgs || [];
       setSppgs(sList);
       if (sList.length > 0) {
@@ -159,6 +162,7 @@ export default function OrganizationsPage() {
     }
   }
 
+  const isAdmin = userRole === "ADMIN_PUSAT";
   const selectedSppgForUser = sppgs.find((s) => s.id === userForm.sppgId);
 
   return (
@@ -166,29 +170,35 @@ export default function OrganizationsPage() {
       title="Manajemen SPPG, Dapur & Pengguna"
       subtitle="Hierarki organisasi multi-SPPG, kapasitas unit dapur produksi, dan kontrol hak akses (RBAC)"
       actions={
-        <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={() => setModal("kitchen")}
-            className="inline-flex items-center gap-1 rounded-xl border border-[#dfe5de] bg-white hover:bg-[#f1f4ee] px-3 py-2 text-xs font-semibold cursor-pointer"
-          >
-            <Plus className="h-3.5 w-3.5 text-emerald-700" /> Dapur
-          </button>
-          <button
-            type="button"
-            onClick={() => setModal("user")}
-            className="inline-flex items-center gap-1 rounded-xl border border-[#dfe5de] bg-white hover:bg-[#f1f4ee] px-3 py-2 text-xs font-semibold cursor-pointer"
-          >
-            <Plus className="h-3.5 w-3.5 text-emerald-700" /> Pengguna
-          </button>
-          <button
-            type="button"
-            onClick={() => setModal("sppg")}
-            className="inline-flex items-center gap-1 rounded-xl bg-[#0f5132] hover:bg-[#0b3d26] px-3.5 py-2 text-xs font-semibold text-white cursor-pointer"
-          >
-            <Plus className="h-3.5 w-3.5" /> Unit SPPG
-          </button>
-        </div>
+        isAdmin ? (
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setModal("kitchen")}
+              className="inline-flex items-center gap-1 rounded-xl border border-[#dfe5de] bg-white hover:bg-[#f1f4ee] px-3 py-2 text-xs font-semibold cursor-pointer"
+            >
+              <Plus className="h-3.5 w-3.5 text-emerald-700" /> Dapur
+            </button>
+            <button
+              type="button"
+              onClick={() => setModal("user")}
+              className="inline-flex items-center gap-1 rounded-xl border border-[#dfe5de] bg-white hover:bg-[#f1f4ee] px-3 py-2 text-xs font-semibold cursor-pointer"
+            >
+              <Plus className="h-3.5 w-3.5 text-emerald-700" /> Pengguna
+            </button>
+            <button
+              type="button"
+              onClick={() => setModal("sppg")}
+              className="inline-flex items-center gap-1 rounded-xl bg-[#0f5132] hover:bg-[#0b3d26] px-3.5 py-2 text-xs font-semibold text-white cursor-pointer"
+            >
+              <Plus className="h-3.5 w-3.5" /> Unit SPPG
+            </button>
+          </div>
+        ) : (
+          <span className="rounded-xl border border-[#dfe5de] bg-[#f7f8f5] px-3 py-1.5 text-xs font-medium text-[#52635b]">
+            Mode Lihat Saja • Penambahan SPPG, Dapur &amp; Pengguna khusus Admin Pusat
+          </span>
+        )
       }
     >
       {toast && (

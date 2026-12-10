@@ -12,6 +12,7 @@ import {
   Search,
   AlertCircle,
   X,
+  Pencil,
 } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
 import { ComplianceBadge, LogStatusBadge } from "@/components/StatusBadge";
@@ -88,6 +89,7 @@ interface KitchenLogRecord {
   verifiedBy: { name: string } | null;
   items: {
     id: string;
+    foodItemId: string;
     foodNameSnap: string;
     foodSourceSnap: string;
     inputMode: string;
@@ -97,6 +99,7 @@ interface KitchenLogRecord {
     bddPctSnap: number;
     oilAbsorptionGrams: number;
     isSubstituted: boolean;
+    notes: string | null;
     energi: number;
     protein: number;
     lemak: number;
@@ -122,10 +125,21 @@ export default function KitchenLogsPage() {
   const [foods, setFoods] = useState<FoodOption[]>([]);
   const [userRole, setUserRole] = useState<string>("");
 
-  // Filters
+  // Filters & modals
   const [filterKitchenId, setFilterKitchenId] = useState("");
   const [filterStatus, setFilterStatus] = useState("");
   const [detailLog, setDetailLog] = useState<KitchenLogRecord | null>(null);
+  const [editingLog, setEditingLog] = useState<KitchenLogRecord | null>(null);
+  const [editDate, setEditDate] = useState("");
+  const [editTargetGroupId, setEditTargetGroupId] = useState("");
+  const [editMenuTitle, setEditMenuTitle] = useState("");
+  const [editPortionsPlanned, setEditPortionsPlanned] = useState(100);
+  const [editPortionsActual, setEditPortionsActual] = useState(100);
+  const [editNotes, setEditNotes] = useState("");
+  const [editItems, setEditItems] = useState<DraftLogItem[]>([]);
+  const [editFoodSearch, setEditFoodSearch] = useState("");
+  const [editSaving, setEditSaving] = useState(false);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
 
   // Create form state
   const [kitchenId, setKitchenId] = useState("");
@@ -291,7 +305,139 @@ export default function KitchenLogsPage() {
     }
   }
 
+  function openEditModal(log: KitchenLogRecord) {
+    const foodMap = new Map(foods.map((f) => [f.id, f]));
+    setDetailLog(null);
+    setEditingLog(log);
+    setEditDate(log.logDate.slice(0, 10));
+    setEditTargetGroupId(log.targetGroup.id);
+    setEditMenuTitle(log.menuTitle);
+    setEditPortionsPlanned(log.portionsPlanned);
+    setEditPortionsActual(log.portionsActual);
+    setEditNotes(log.notes || "");
+    setEditFoodSearch("");
+    setEditItems(
+      log.items
+        .map((it, idx) => {
+          const foundFood = foodMap.get(it.foodItemId);
+          if (!foundFood) return null;
+          return {
+            uid: `${it.id}-${idx}`,
+            food: foundFood,
+            inputMode: (it.inputMode as WeightInputMode) || "BERAT_BERSIH",
+            quantity: it.quantity,
+            isSubstituted: Boolean(it.isSubstituted),
+            notes: it.notes || "",
+          };
+        })
+        .filter((x): x is DraftLogItem => x !== null)
+    );
+  }
+
+  const editSelectedTarget = useMemo(
+    () => targetGroups.find((t) => t.id === editTargetGroupId) || null,
+    [targetGroups, editTargetGroupId]
+  );
+
+  const editLiveCalc = useMemo(() => {
+    if (!editingLog) return null;
+    return calculateMenuNutrition({
+      ingredients: editItems.map((d) => ({
+        food: d.food,
+        inputMode: d.inputMode,
+        quantity: d.quantity,
+        isSubstituted: d.isSubstituted,
+        notes: d.notes,
+      })),
+      yieldPortions: 1,
+      portionMultiplier: 1,
+      recipeOilAbsorptionPct: 0,
+      targetGroup: editSelectedTarget,
+    });
+  }, [editingLog, editItems, editSelectedTarget]);
+
+  const editQuickSearchFoods = useMemo(() => {
+    const q = editFoodSearch.trim().toLowerCase();
+    if (!q) return [];
+    return foods.filter((f) => f.name.toLowerCase().includes(q)).slice(0, 8);
+  }, [foods, editFoodSearch]);
+
+  async function handleSaveEdit() {
+    if (!editingLog) return;
+    if (!editMenuTitle.trim()) {
+      setFeedback({ type: "err", text: "Nama menu tidak boleh kosong." });
+      return;
+    }
+    setEditSaving(true);
+    setFeedback(null);
+    try {
+      const payload: Record<string, unknown> = {
+        logDate: editDate,
+        targetGroupId: editTargetGroupId,
+        menuTitle: editMenuTitle.trim(),
+        portionsPlanned: Math.max(1, editPortionsPlanned),
+        portionsActual: Math.max(1, editPortionsActual),
+        notes: editNotes,
+      };
+      if (editItems.length > 0) {
+        payload.items = editItems.map((it) => ({
+          foodItemId: it.food.id,
+          inputMode: it.inputMode,
+          quantity: it.quantity,
+          isSubstituted: it.isSubstituted,
+          notes: it.notes || null,
+        }));
+      }
+
+      const res = await fetch(`/api/kitchen-logs/${editingLog.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setFeedback({ type: "err", text: data.error || "Gagal menyimpan perubahan catatan gizi" });
+      } else {
+        setEditingLog(null);
+        setFeedback({
+          type: "ok",
+          text: `Catatan gizi "${editMenuTitle.trim()}" berhasil diperbarui dan dihitung ulang sesuai standar Juknis BGN.`,
+        });
+        refreshLogs();
+      }
+    } finally {
+      setEditSaving(false);
+    }
+  }
+
+  async function handleDeleteLog(log: KitchenLogRecord) {
+    const ok = window.confirm(
+      `Hapus catatan gizi "${log.menuTitle}" (${log.logDate.slice(0, 10)} — ${log.kitchen.name})? Tindakan ini akan menghapus catatan dari laporan SPPG.`
+    );
+    if (!ok) return;
+
+    setDeletingId(log.id);
+    setFeedback(null);
+    try {
+      const res = await fetch(`/api/kitchen-logs/${log.id}`, { method: "DELETE" });
+      const data = await res.json();
+      if (!res.ok) {
+        setFeedback({ type: "err", text: data.error || "Gagal menghapus catatan gizi" });
+      } else {
+        if (detailLog?.id === log.id) setDetailLog(null);
+        setFeedback({
+          type: "ok",
+          text: `Catatan gizi "${log.menuTitle}" (${log.logDate.slice(0, 10)}) berhasil dihapus.`,
+        });
+        refreshLogs();
+      }
+    } finally {
+      setDeletingId(null);
+    }
+  }
+
   const canVerify = ["ADMIN_PUSAT", "KEPALA_SPPG", "AHLI_GIZI"].includes(userRole);
+  const canEditDeleteVerified = userRole === "ADMIN_PUSAT" || userRole === "AHLI_GIZI";
   const canCreate = userRole !== "AUDITOR";
 
   const quickSearchFoods = useMemo(() => {
@@ -732,6 +878,7 @@ export default function KitchenLogsPage() {
                           <button
                             type="button"
                             onClick={() => setDetailLog(l)}
+                            title="Lihat Detail"
                             className="inline-flex items-center gap-1 rounded-lg border border-[#dfe5de] px-2 py-1 text-[11px] font-semibold hover:bg-[#f1f4ee] cursor-pointer"
                           >
                             <Eye className="h-3.5 w-3.5" /> Detail
@@ -743,6 +890,27 @@ export default function KitchenLogsPage() {
                               className="inline-flex items-center gap-1 rounded-lg bg-emerald-700 hover:bg-emerald-800 px-2 py-1 text-[11px] font-semibold text-white cursor-pointer"
                             >
                               <CheckCircle2 className="h-3.5 w-3.5" /> Verifikasi
+                            </button>
+                          )}
+                          {(canEditDeleteVerified || (canCreate && l.status !== "VERIFIED")) && (
+                            <button
+                              type="button"
+                              onClick={() => openEditModal(l)}
+                              title="Edit catatan gizi"
+                              className="inline-flex items-center gap-1 rounded-lg border border-amber-300 bg-amber-50 hover:bg-amber-100 px-2 py-1 text-[11px] font-semibold text-amber-900 cursor-pointer"
+                            >
+                              <Pencil className="h-3 w-3" /> Edit
+                            </button>
+                          )}
+                          {(canEditDeleteVerified || (canCreate && l.status !== "VERIFIED")) && (
+                            <button
+                              type="button"
+                              disabled={deletingId === l.id}
+                              onClick={() => handleDeleteLog(l)}
+                              title="Hapus catatan gizi"
+                              className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-rose-50 hover:bg-rose-100 disabled:opacity-50 px-2 py-1 text-[11px] font-semibold text-rose-800 cursor-pointer"
+                            >
+                              <Trash2 className="h-3 w-3" />
                             </button>
                           )}
                         </div>
@@ -800,8 +968,8 @@ export default function KitchenLogsPage() {
 
               <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5 text-center font-num">
                 {[
-                  { k: "Energi", v: `${detailLog.snapEnergi} kkal`, sub: `${detailLog.pctAkgEnergi}% AKG` },
-                  { k: "Protein", v: `${detailLog.snapProtein} g`, sub: `${detailLog.pctAkgProtein}% AKG` },
+                  { k: "Energi", v: `${detailLog.snapEnergi} kkal`, sub: `${detailLog.pctAkgEnergi}% BGN` },
+                  { k: "Protein", v: `${detailLog.snapProtein} g`, sub: `${detailLog.pctAkgProtein}% BGN` },
                   { k: "Lemak", v: `${detailLog.snapLemak} g`, sub: "per porsi" },
                   { k: "Karbo", v: `${detailLog.snapKarbo} g`, sub: "per porsi" },
                   { k: "Fe / Ca", v: `${detailLog.snapBesi} / ${detailLog.snapKalsium}`, sub: "mg" },
@@ -850,24 +1018,330 @@ export default function KitchenLogsPage() {
               )}
             </div>
 
-            {canVerify && detailLog.status !== "VERIFIED" && (
-              <div className="px-6 py-3.5 border-t border-[#dfe5de] bg-[#f9faf8] flex justify-end gap-2">
-                <button
-                  type="button"
-                  onClick={() => handleVerify(detailLog.id, "REJECTED")}
-                  className="inline-flex items-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50 hover:bg-rose-100 px-3.5 py-2 text-xs font-semibold text-rose-800 cursor-pointer"
-                >
-                  <XCircle className="h-4 w-4" /> Minta Revisi
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleVerify(detailLog.id, "VERIFIED")}
-                  className="inline-flex items-center gap-1.5 rounded-xl bg-[#0f5132] hover:bg-[#0b3d26] px-4 py-2 text-xs font-semibold text-white cursor-pointer"
-                >
-                  <CheckCircle2 className="h-4 w-4" /> Verifikasi &amp; Setujui
-                </button>
+            {(canVerify || canEditDeleteVerified) && (
+              <div className="px-6 py-3.5 border-t border-[#dfe5de] bg-[#f9faf8] flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  {(canEditDeleteVerified || detailLog.status !== "VERIFIED") && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => openEditModal(detailLog)}
+                        className="inline-flex items-center gap-1.5 rounded-xl border border-amber-300 bg-amber-50 hover:bg-amber-100 px-3.5 py-2 text-xs font-semibold text-amber-900 cursor-pointer"
+                      >
+                        <Pencil className="h-3.5 w-3.5" /> Edit Catatan
+                      </button>
+                      <button
+                        type="button"
+                        disabled={deletingId === detailLog.id}
+                        onClick={() => handleDeleteLog(detailLog)}
+                        className="inline-flex items-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50 hover:bg-rose-100 px-3.5 py-2 text-xs font-semibold text-rose-800 cursor-pointer"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" /> Hapus
+                      </button>
+                    </>
+                  )}
+                </div>
+
+                {canVerify && detailLog.status !== "VERIFIED" && (
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => handleVerify(detailLog.id, "REJECTED")}
+                      className="inline-flex items-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50 hover:bg-rose-100 px-3.5 py-2 text-xs font-semibold text-rose-800 cursor-pointer"
+                    >
+                      <XCircle className="h-4 w-4" /> Minta Revisi
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleVerify(detailLog.id, "VERIFIED")}
+                      className="inline-flex items-center gap-1.5 rounded-xl bg-[#0f5132] hover:bg-[#0b3d26] px-4 py-2 text-xs font-semibold text-white cursor-pointer"
+                    >
+                      <CheckCircle2 className="h-4 w-4" /> Verifikasi &amp; Setujui
+                    </button>
+                  </div>
+                )}
               </div>
             )}
+          </div>
+        </div>
+      )}
+
+      {/* Edit Kitchen Log Modal (Admin Pusat & Ahli Gizi — termasuk catatan VERIFIED) */}
+      {editingLog && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+          <div className="bg-white rounded-2xl border border-[#dfe5de] max-w-4xl w-full max-h-[90vh] flex flex-col overflow-hidden shadow-2xl">
+            <div className="flex items-center justify-between px-6 py-4 border-b border-[#dfe5de]">
+              <div>
+                <h3 className="text-base font-bold text-[#14211b]">
+                  Edit Pencatatan Gizi — {editingLog.kitchen.name}
+                </h3>
+                <p className="text-xs text-[#52635b]">
+                  Perubahan gramasi bahan atau sasaran otomatis menghitung ulang nilai gizi &amp; kepatuhan Standar Juknis BGN
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setEditingLog(null)}
+                className="p-1.5 rounded-lg hover:bg-[#f1f4ee] cursor-pointer"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <div className="p-6 overflow-y-auto space-y-5">
+              {/* Live Recalculated Juknis BGN Strip */}
+              {editLiveCalc && (
+                <div className="rounded-xl bg-[#0f291e] text-white p-4 flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex flex-wrap gap-5 font-num">
+                    <div>
+                      <div className="text-[10px] font-sans text-emerald-200/80">Energi</div>
+                      <div className="text-lg font-extrabold">{editLiveCalc.perPortion.energi} kkal</div>
+                      <div className="text-[10px] text-emerald-300">
+                        {editLiveCalc.akgComparison?.dailyPercentages.energi ?? 0}% AKG harian
+                      </div>
+                    </div>
+                    <div>
+                      <div className="text-[10px] font-sans text-emerald-200/80">Protein</div>
+                      <div className="text-lg font-extrabold">{editLiveCalc.perPortion.protein} g</div>
+                      <div className="text-[10px] text-emerald-300">
+                        Min BGN {editLiveCalc.akgComparison?.minTargets.protein ?? 0} g
+                      </div>
+                    </div>
+                    <div>
+                      <div className="text-[10px] font-sans text-emerald-200/80">Lemak / KH</div>
+                      <div className="text-sm font-bold mt-1">
+                        {editLiveCalc.perPortion.lemak}g / {editLiveCalc.perPortion.karbohidrat}g
+                      </div>
+                      <div className="text-[10px] text-emerald-200/70">
+                        BGN {editLiveCalc.akgComparison?.minTargets.energi}–{editLiveCalc.akgComparison?.maxTargets.energi} kkal
+                      </div>
+                    </div>
+                  </div>
+                  {editLiveCalc.akgComparison && (
+                    <ComplianceBadge status={editLiveCalc.akgComparison.complianceStatus} />
+                  )}
+                </div>
+              )}
+
+              {/* Metadata Fields */}
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+                <div>
+                  <label className="block font-semibold text-[#52635b] mb-1">Tanggal Produksi</label>
+                  <input
+                    type="date"
+                    value={editDate}
+                    onChange={(e) => setEditDate(e.target.value)}
+                    className="w-full rounded-xl border border-[#dfe5de] bg-[#f9faf8] px-3 py-2 text-xs font-num"
+                  />
+                </div>
+                <div className="sm:col-span-2">
+                  <label className="block font-semibold text-[#52635b] mb-1">
+                    Kelompok Sasaran MBG (Standar Juknis BGN)
+                  </label>
+                  <select
+                    value={editTargetGroupId}
+                    onChange={(e) => setEditTargetGroupId(e.target.value)}
+                    className="w-full rounded-xl border border-[#dfe5de] bg-[#f9faf8] px-3 py-2 text-xs font-semibold"
+                  >
+                    {targetGroups.map((tg) => (
+                      <option key={tg.id} value={tg.id}>
+                        {tg.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-4 gap-3 text-xs">
+                <div className="sm:col-span-2">
+                  <label className="block font-semibold text-[#52635b] mb-1">Nama Menu</label>
+                  <input
+                    type="text"
+                    value={editMenuTitle}
+                    onChange={(e) => setEditMenuTitle(e.target.value)}
+                    className="w-full rounded-xl border border-[#dfe5de] bg-[#f9faf8] px-3 py-2 text-xs font-semibold"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-[#52635b] mb-1">Porsi Rencana</label>
+                  <input
+                    type="number"
+                    min={1}
+                    value={editPortionsPlanned}
+                    onChange={(e) => setEditPortionsPlanned(Number(e.target.value) || 1)}
+                    className="w-full rounded-xl border border-[#dfe5de] bg-[#f9faf8] px-3 py-2 text-xs font-num font-bold"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-[#52635b] mb-1">Porsi Aktual</label>
+                  <input
+                    type="number"
+                    min={1}
+                    value={editPortionsActual}
+                    onChange={(e) => setEditPortionsActual(Number(e.target.value) || 1)}
+                    className="w-full rounded-xl border border-[#dfe5de] bg-[#f9faf8] px-3 py-2 text-xs font-num font-bold"
+                  />
+                </div>
+              </div>
+
+              {/* Editable Ingredients */}
+              <div className="space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <label className="text-xs font-bold text-[#14211b]">
+                    Komposisi Bahan per Porsi ({editItems.length} bahan)
+                  </label>
+                  <div className="relative w-full sm:w-64">
+                    <Search className="h-3.5 w-3.5 text-[#52635b] absolute left-2.5 top-1/2 -translate-y-1/2" />
+                    <input
+                      type="text"
+                      value={editFoodSearch}
+                      onChange={(e) => setEditFoodSearch(e.target.value)}
+                      placeholder="Tambah bahan TKPI/DKBM..."
+                      className="w-full rounded-lg border border-[#dfe5de] bg-[#f9faf8] pl-8 pr-3 py-1.5 text-xs"
+                    />
+                    {editQuickSearchFoods.length > 0 && (
+                      <div className="absolute right-0 left-0 top-full mt-1 z-20 rounded-xl border border-[#dfe5de] bg-white shadow-lg max-h-48 overflow-y-auto divide-y divide-[#eef1ec]">
+                        {editQuickSearchFoods.map((f) => (
+                          <button
+                            key={f.id}
+                            type="button"
+                            onClick={() => {
+                              setEditItems((prev) => [
+                                ...prev,
+                                {
+                                  uid: `${f.id}-${Date.now()}`,
+                                  food: f,
+                                  inputMode: f.bddPct < 100 ? "BERAT_KOTOR" : "BERAT_BERSIH",
+                                  quantity: 50,
+                                  isSubstituted: false,
+                                  notes: "",
+                                },
+                              ]);
+                              setEditFoodSearch("");
+                            }}
+                            className="w-full text-left px-3 py-2 text-xs hover:bg-emerald-50 flex justify-between cursor-pointer"
+                          >
+                            <span className="font-medium text-[#14211b] truncate">{f.name}</span>
+                            <span className="font-num text-[11px] text-[#52635b] shrink-0 ml-2">
+                              {f.energi} kkal
+                            </span>
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                {editItems.length > 0 ? (
+                  <div className="border border-[#dfe5de] rounded-xl overflow-x-auto">
+                    <table className="w-full text-xs">
+                      <thead className="bg-[#f7f8f5] text-[#52635b]">
+                        <tr>
+                          <th className="py-2 px-3 text-left">Bahan</th>
+                          <th className="py-2 px-2 text-left">Mode Berat</th>
+                          <th className="py-2 px-2 text-right">Gram</th>
+                          <th className="py-2 px-2 text-right">Aksi</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-[#eef1ec]">
+                        {editItems.map((it) => (
+                          <tr key={it.uid}>
+                            <td className="py-2 px-3 font-medium text-[#14211b]">
+                              {it.food.name}
+                              <span className="ml-1.5 text-[10px] text-[#52635b]">
+                                (BDD {it.food.bddPct}%)
+                              </span>
+                            </td>
+                            <td className="py-2 px-2">
+                              <select
+                                value={it.inputMode}
+                                onChange={(e) =>
+                                  setEditItems((prev) =>
+                                    prev.map((x) =>
+                                      x.uid === it.uid
+                                        ? { ...x, inputMode: e.target.value as WeightInputMode }
+                                        : x
+                                    )
+                                  )
+                                }
+                                className="rounded-lg border border-[#dfe5de] bg-[#f9faf8] px-2 py-1 text-[11px]"
+                              >
+                                <option value="BERAT_BERSIH">Berat Bersih</option>
+                                <option value="BERAT_KOTOR">Berat Kotor (+BDD)</option>
+                                <option value="BERAT_MATANG">Berat Matang (Fk)</option>
+                              </select>
+                            </td>
+                            <td className="py-2 px-2 text-right">
+                              <input
+                                type="number"
+                                step="0.5"
+                                min={0.1}
+                                value={it.quantity}
+                                onChange={(e) =>
+                                  setEditItems((prev) =>
+                                    prev.map((x) =>
+                                      x.uid === it.uid
+                                        ? { ...x, quantity: Math.max(0.1, Number(e.target.value) || 0) }
+                                        : x
+                                    )
+                                  )
+                                }
+                                className="w-20 rounded-lg border border-[#dfe5de] bg-[#f9faf8] px-2 py-1 text-right font-num font-bold"
+                              />
+                            </td>
+                            <td className="py-2 px-2 text-right">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setEditItems((prev) => prev.filter((x) => x.uid !== it.uid))
+                                }
+                                className="p-1 text-rose-600 hover:bg-rose-50 rounded-lg cursor-pointer"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </button>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                ) : (
+                  <div className="rounded-xl border border-dashed border-[#dfe5de] p-4 text-center text-xs text-[#52635b]">
+                    Catatan ini tidak memiliki rincian bahan satuan (atau semua bahan dihapus). Anda masih bisa menyimpan perubahan metadata, atau tambahkan bahan TKPI di atas untuk hitung ulang gizi.
+                  </div>
+                )}
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-[#52635b] mb-1">Catatan</label>
+                <textarea
+                  rows={2}
+                  value={editNotes}
+                  onChange={(e) => setEditNotes(e.target.value)}
+                  className="w-full rounded-xl border border-[#dfe5de] bg-[#f9faf8] px-3 py-2 text-xs"
+                />
+              </div>
+            </div>
+
+            <div className="px-6 py-3.5 border-t border-[#dfe5de] bg-[#f9faf8] flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setEditingLog(null)}
+                className="rounded-xl border border-[#dfe5de] bg-white hover:bg-[#f1f4ee] px-4 py-2 text-xs font-semibold cursor-pointer"
+              >
+                Batal
+              </button>
+              <button
+                id="btn-save-edit-log"
+                type="button"
+                disabled={editSaving}
+                onClick={handleSaveEdit}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-[#0f5132] hover:bg-[#0b3d26] disabled:opacity-60 px-5 py-2 text-xs font-bold text-white cursor-pointer"
+              >
+                <CheckCircle2 className="h-4 w-4" />
+                {editSaving ? "Menyimpan..." : "Simpan Perubahan"}
+              </button>
+            </div>
           </div>
         </div>
       )}
