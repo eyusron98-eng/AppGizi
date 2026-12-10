@@ -283,3 +283,63 @@ export async function readSpreadsheetRange(
   const rows = await runGsheetsCliJson<string[][]>(["readonly", "read", safeId, range]);
   return Array.isArray(rows) ? rows : [];
 }
+
+/**
+ * Membaca banyak range (multi-tab) sekaligus dalam 1 panggilan HTTP Google Sheets batchGet.
+ * Sangat cepat untuk verifikasi massal periode menu di Vercel.
+ */
+export async function readSpreadsheetRangesBatch(
+  spreadsheetId: string,
+  ranges: string[]
+): Promise<string[][][]> {
+  if (ranges.length === 0) return [];
+  const safeId = assertValidDriveId(spreadsheetId);
+  const creds = parseServiceAccountFromEnv();
+  const apiKey = process.env.GOOGLE_API_KEY?.trim();
+
+  if (creds || apiKey) {
+    const params = new URLSearchParams();
+    params.set("valueRenderOption", "FORMATTED_VALUE");
+    for (const r of ranges) {
+      params.append("ranges", r);
+    }
+    const headers: Record<string, string> = {};
+    if (creds) {
+      headers.Authorization = `Bearer ${await getServiceAccountAccessToken(creds)}`;
+    } else if (apiKey) {
+      params.set("key", apiKey);
+    }
+
+    const res = await fetch(
+      `https://sheets.googleapis.com/v4/spreadsheets/${safeId}/values:batchGet?${params.toString()}`,
+      { headers, cache: "no-store" }
+    );
+
+    if (!res.ok) {
+      const errBody = await res.text();
+      throw new Error(`Gagal batchGet Sheets (${res.status}): ${errBody}`);
+    }
+
+    const data = (await res.json()) as {
+      valueRanges?: { values?: string[][] }[];
+    };
+    const vr = data.valueRanges || [];
+    return ranges.map((_, idx) => vr[idx]?.values || []);
+  }
+
+  // Fallback CLI lokal: baca paralel bertahap (maks 4 bersamaan)
+  const results: string[][][] = new Array(ranges.length).fill([]);
+  const chunkSize = 4;
+  for (let i = 0; i < ranges.length; i += chunkSize) {
+    const chunk = ranges.slice(i, i + chunkSize);
+    const chunkRes = await Promise.all(
+      chunk.map((r) =>
+        readSpreadsheetRange(safeId, r).catch(() => [] as string[][])
+      )
+    );
+    chunkRes.forEach((rows, offset) => {
+      results[i + offset] = rows;
+    });
+  }
+  return results;
+}

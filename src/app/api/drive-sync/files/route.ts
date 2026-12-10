@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { getSessionUser } from "@/lib/auth";
 import { assertValidDriveId, listDriveEntries } from "@/lib/google-cli";
+import { isMenuPeriodSpreadsheet } from "@/lib/drive-menu-parser";
 
 export async function GET(request: Request) {
   const user = await getSessionUser();
@@ -10,7 +11,7 @@ export async function GET(request: Request) {
     const { searchParams } = new URL(request.url);
     const folderId = assertValidDriveId(searchParams.get("folderId") || "");
 
-    const entries = await listDriveEntries(folderId, 60);
+    const entries = await listDriveEntries(folderId, 100);
 
     const spreadsheets = entries
       .filter((e) => e.mimeType === "application/vnd.google-apps.spreadsheet")
@@ -19,6 +20,7 @@ export async function GET(request: Request) {
         id: s.id,
         name: s.name.trim(),
         modifiedTime: s.modifiedTime || null,
+        isMenuPeriod: isMenuPeriodSpreadsheet(s.name),
         webUrl: `https://docs.google.com/spreadsheets/d/${s.id}/edit`,
       }));
 

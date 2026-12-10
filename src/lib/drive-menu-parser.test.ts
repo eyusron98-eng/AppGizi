@@ -3,7 +3,9 @@ import assert from "node:assert/strict";
 import {
   inferDateFromSheetAndTitle,
   isDailyMenuTab,
+  isMenuPeriodSpreadsheet,
   parseKitchenMenuSheet,
+  parseNum,
   type FoodCandidate,
 } from "./drive-menu-parser";
 
@@ -31,18 +33,47 @@ const MOCK_FOODS: FoodCandidate[] = [
 ];
 
 describe("Drive Kitchen Menu Parser", () => {
-  it("mengenali tab harian vs tab template/db/PA", () => {
+  it("mengenali tab harian vs tab template/db/PA/PO/SISA", () => {
     assert.equal(isDailyMenuTab("7"), true);
+    assert.equal(isDailyMenuTab("01"), true);
+    assert.equal(isDailyMenuTab("KS 2 Mar (senin)"), true);
     assert.equal(isDailyMenuTab("14 Desember 2026"), true);
     assert.equal(isDailyMenuTab("db"), false);
     assert.equal(isDailyMenuTab("Template"), false);
     assert.equal(isDailyMenuTab("KB3 6-7"), false);
+    assert.equal(isDailyMenuTab("K3B 2-4 (Senin)"), false);
+    assert.equal(isDailyMenuTab("PO"), false);
+    assert.equal(isDailyMenuTab("SISA"), false);
+    assert.equal(isDailyMenuTab("keringan"), false);
     assert.equal(isDailyMenuTab("PA"), false);
+  });
+
+  it("membedakan spreadsheet periode menu vs plastik/simulasi/template kosong", () => {
+    assert.equal(isMenuPeriodSpreadsheet("Periode 1 (1-10 Oktober 2025)"), true);
+    assert.equal(isMenuPeriodSpreadsheet("Template Baru (Cipaku 2- 5 Oktober-16 oktober2026)"), true);
+    assert.equal(isMenuPeriodSpreadsheet("MENU 23 Nov-4 Des"), true);
+    assert.equal(isMenuPeriodSpreadsheet("Plastik Menu 2-14 Maret"), false);
+    assert.equal(isMenuPeriodSpreadsheet("REKAPAN PLASTIK 26- 7 Mar"), false);
+    assert.equal(isMenuPeriodSpreadsheet("Menu Simulasi"), false);
+    assert.equal(isMenuPeriodSpreadsheet("Template Baru (Mekarsari - Tanggal)"), false);
+    assert.equal(isMenuPeriodSpreadsheet("Template Generate akun"), false);
+    assert.equal(isMenuPeriodSpreadsheet("Salinan MENU 8-20 Juni"), false);
+  });
+
+  it("memparsing angka format Indonesia dan internasional dengan akurat", () => {
+    assert.equal(parseNum("1.229"), 1229);
+    assert.equal(parseNum("1,465"), 1465);
+    assert.equal(parseNum("92,8"), 92.8);
+    assert.equal(parseNum("66.0"), 66);
+    assert.equal(parseNum("Rp15.000"), 15000);
+    assert.equal(parseNum("#N/A"), 0);
   });
 
   it("menyimpulkan tanggal YYYY-MM-DD dari nama tab dan judul spreadsheet lintas bulan", () => {
     assert.equal(inferDateFromSheetAndTitle("14 Desember 2026", "Salinan (Cipaku 2- 14 Desember 2026)"), "2026-12-14");
     assert.equal(inferDateFromSheetAndTitle("7", "Periode 33 (7 - 18 Des 2026) br"), "2026-12-07");
+    assert.equal(inferDateFromSheetAndTitle("01", "Periode 1 (1-10 Oktober 2025)"), "2025-10-01");
+    assert.equal(inferDateFromSheetAndTitle("KS 2 Mar (senin)", "MENU 23- 7 Mar"), "2026-03-02");
     assert.equal(inferDateFromSheetAndTitle("23", "MENU 23 Nov-4 Des"), "2026-11-23");
     assert.equal(inferDateFromSheetAndTitle("4", "MENU 23 Nov-4 Des"), "2026-12-04");
   });
@@ -82,5 +113,29 @@ describe("Drive Kitchen Menu Parser", () => {
     assert.equal(res.ingredients[1].suggestedInputMode, "BERAT_KOTOR"); // Ayam potong BDD 58%
     assert.equal(res.ingredients[2].gramsBesar, 50); // 1 pcs Tahu -> 50g
     assert.equal(res.ingredients[3].gramsBesar, 7); // 28ml * 25% = 7g serapan minyak
+  });
+
+  it("memparsing format spreadsheet lama 2025 tanpa kolom Uji Organoleptik", () => {
+    const oldRows: string[][] = [
+      ["", "", "", "TANGGAL :", "", "Rabu, 1 Oktober 2025"],
+      ["", "", "", "Jenis Porsi", "Anak Sekolah", "Balita, Busui dan Bumil", "Jumlah Porsi", "Harga 1 Porsi", "Total Anggaran"],
+      ["", "", "", "KECIL", "646", "86", "643", "8.000", "5.144.000"],
+      ["", "", "", "BESAR", "1.229", "51", "1.178", "10.000", "11.780.000"],
+      [],
+      ["No", "Menu", "Kategori", "Bahan", "Porsi Besar", "", "Porsi Kecil", "", "Satuan"],
+      ["", "", "", "", "Prediksi", "Safety stock (5%)", "Prediksi", "Safety stock (5%)"],
+      ["1", "Nasi", "Karbo", "Beras", "75", "79", "60", "63", "gram"],
+      ["2", "Ayam ketumbar", "Protein", "Ayam Potong", "90", "95", "70", "74", "gram"],
+    ];
+    const res = parseKitchenMenuSheet({
+      sheetName: "01",
+      spreadsheetTitle: "Periode 1 (1-10 Oktober 2025)",
+      rows: oldRows,
+      foods: MOCK_FOODS,
+    });
+    assert.equal(res.inferredDate, "2025-10-01");
+    assert.equal(res.porsiKecil.totalPorsi, 643);
+    assert.equal(res.porsiBesar.totalPorsi, 1178);
+    assert.equal(res.ingredients.length, 2);
   });
 });

@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import {
   FolderOpen,
@@ -12,6 +12,8 @@ import {
   ShieldCheck,
   Trash2,
   Info,
+  Zap,
+  Square,
 } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
 import { ComplianceBadge } from "@/components/StatusBadge";
@@ -34,7 +36,18 @@ interface DriveSpreadsheet {
   id: string;
   name: string;
   modifiedTime: string | null;
+  isMenuPeriod?: boolean;
   webUrl: string;
+}
+
+interface BulkKitchenSummary {
+  kitchenName: string;
+  filesProcessed: number;
+  verifiedDays: number;
+  createdLogs: number;
+  skippedDuplicate: number;
+  skippedFuture: number;
+  errors: number;
 }
 
 interface SheetTabItem {
@@ -66,6 +79,14 @@ interface FoodOpt extends FoodNutrientSource {
 interface EditableRow extends ParsedSheetIngredient {
   uid: string;
   included: boolean;
+}
+
+function getYesterdayLocalIso(): string {
+  const d = new Date(Date.now() - 24 * 60 * 60 * 1000);
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return `${y}-${m}-${day}`;
 }
 
 export default function DriveSyncPage() {
@@ -103,6 +124,23 @@ export default function DriveSyncPage() {
   const [confirming, setConfirming] = useState(false);
   const [errorMsg, setErrorMsg] = useState("");
   const [successInfo, setSuccessInfo] = useState<{ label: string; energi: number; protein: number; compliance: string }[] | null>(null);
+
+  // Bulk auto-verify past periods state
+  const [bulkScopeFolderId, setBulkScopeFolderId] = useState("ALL");
+  const [bulkCutoffDate, setBulkCutoffDate] = useState(() => getYesterdayLocalIso());
+  const [bulkRunning, setBulkRunning] = useState(false);
+  const [bulkStatusText, setBulkStatusText] = useState("");
+  const [bulkProgress, setBulkProgress] = useState({ done: 0, total: 0 });
+  const [bulkTotals, setBulkTotals] = useState({
+    verifiedDays: 0,
+    createdLogs: 0,
+    skippedDuplicate: 0,
+    skippedFuture: 0,
+    errors: 0,
+  });
+  const [bulkSummaries, setBulkSummaries] = useState<BulkKitchenSummary[]>([]);
+  const [bulkDone, setBulkDone] = useState(false);
+  const stopBulkRef = useRef(false);
 
   // Initial load: Drive folders + PostgreSQL foods & target groups
   useEffect(() => {
@@ -365,16 +403,170 @@ export default function DriveSyncPage() {
     }
   }
 
+  async function handleBulkVerifyPastMenus() {
+    const cutoff = bulkCutoffDate || getYesterdayLocalIso();
+    const targetFolders = folders.filter(
+      (f) =>
+        f.matchedKitchen &&
+        (bulkScopeFolderId === "ALL" || f.id === bulkScopeFolderId)
+    );
+    if (targetFolders.length === 0) {
+      setErrorMsg("Belum ada folder dapur yang terhubung dengan SPPG.");
+      return;
+    }
+
+    stopBulkRef.current = false;
+    setBulkRunning(true);
+    setBulkDone(false);
+    setErrorMsg("");
+    setBulkSummaries([]);
+    setBulkTotals({
+      verifiedDays: 0,
+      createdLogs: 0,
+      skippedDuplicate: 0,
+      skippedFuture: 0,
+      errors: 0,
+    });
+    setBulkProgress({ done: 0, total: 0 });
+    setBulkStatusText("Memindai daftar spreadsheet menu di Google Drive...");
+
+    try {
+      // 1. Kumpulkan seluruh spreadsheet periode menu dari folder dapur yang dipilih
+      const queue: {
+        folderName: string;
+        kitchenId: string;
+        kitchenName: string;
+        spreadsheetId: string;
+        spreadsheetName: string;
+      }[] = [];
+
+      for (const folder of targetFolders) {
+        if (stopBulkRef.current) break;
+        setBulkStatusText(`Membaca daftar file di ${folder.name}...`);
+        const filesRes = await fetch(
+          `/api/drive-sync/files?folderId=${encodeURIComponent(folder.id)}`
+        ).then((r) => r.json());
+        const files: DriveSpreadsheet[] = (filesRes.spreadsheets || []).filter(
+          (f: DriveSpreadsheet) => f.isMenuPeriod !== false
+        );
+        for (const f of files) {
+          queue.push({
+            folderName: folder.name,
+            kitchenId: folder.matchedKitchen!.id,
+            kitchenName: folder.matchedKitchen!.name,
+            spreadsheetId: f.id,
+            spreadsheetName: f.name,
+          });
+        }
+      }
+
+      setBulkProgress({ done: 0, total: queue.length });
+
+      const perKitchen = new Map<string, BulkKitchenSummary>();
+      for (const f of targetFolders) {
+        perKitchen.set(f.matchedKitchen!.name, {
+          kitchenName: f.matchedKitchen!.name,
+          filesProcessed: 0,
+          verifiedDays: 0,
+          createdLogs: 0,
+          skippedDuplicate: 0,
+          skippedFuture: 0,
+          errors: 0,
+        });
+      }
+
+      const acc = {
+        verifiedDays: 0,
+        createdLogs: 0,
+        skippedDuplicate: 0,
+        skippedFuture: 0,
+        errors: 0,
+      };
+
+      // 2. Verifikasi per spreadsheet (1 request = 1 spreadsheet via batchGet agar cepat & anti-timeout)
+      for (let i = 0; i < queue.length; i++) {
+        if (stopBulkRef.current) break;
+        const job = queue[i];
+        setBulkStatusText(
+          `Memverifikasi ${job.kitchenName} — ${job.spreadsheetName} (${i + 1}/${queue.length})`
+        );
+
+        const ks = perKitchen.get(job.kitchenName)!;
+        try {
+          const res = await fetch("/api/drive-sync/bulk-verify", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              spreadsheetId: job.spreadsheetId,
+              spreadsheetName: job.spreadsheetName,
+              kitchenId: job.kitchenId,
+              cutoffDate: cutoff,
+              targetGroupBesarId: targetBesarId || undefined,
+              targetGroupKecilId: targetKecilId || undefined,
+              overwriteExisting: false,
+            }),
+          });
+          const data = await res.json();
+          if (!res.ok) {
+            ks.errors += 1;
+            acc.errors += 1;
+          } else {
+            ks.filesProcessed += 1;
+            ks.verifiedDays += data.verifiedDays || 0;
+            ks.createdLogs += data.createdLogs || 0;
+            ks.skippedDuplicate += data.skippedDuplicate || 0;
+            ks.skippedFuture += data.skippedFuture || 0;
+
+            acc.verifiedDays += data.verifiedDays || 0;
+            acc.createdLogs += data.createdLogs || 0;
+            acc.skippedDuplicate += data.skippedDuplicate || 0;
+            acc.skippedFuture += data.skippedFuture || 0;
+          }
+        } catch {
+          ks.errors += 1;
+          acc.errors += 1;
+        }
+
+        setBulkProgress({ done: i + 1, total: queue.length });
+        setBulkTotals({ ...acc });
+        setBulkSummaries(Array.from(perKitchen.values()));
+      }
+
+      // 3. Refresh tanda centang tab aktif agar langsung terlihat hijau
+      if (selectedSpreadsheetId && kitchenId) {
+        const activeSp = spreadsheets.find((s) => s.id === selectedSpreadsheetId);
+        const tabRefresh = await fetch(
+          `/api/drive-sync/tabs?spreadsheetId=${encodeURIComponent(selectedSpreadsheetId)}&kitchenId=${encodeURIComponent(kitchenId)}&spreadsheetName=${encodeURIComponent(activeSp?.name || "")}`
+        ).then((r) => (r.ok ? r.json() : null));
+        if (tabRefresh?.tabs) setTabs(tabRefresh.tabs);
+      }
+
+      setBulkDone(true);
+      setBulkStatusText(
+        stopBulkRef.current
+          ? "Verifikasi massal dihentikan sementara. Data yang sudah diproses tetap tersimpan aman."
+          : "Verifikasi massal seluruh periode terlewat selesai!"
+      );
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error ? err.message : "Gagal menjalankan verifikasi massal"
+      );
+    } finally {
+      setBulkRunning(false);
+    }
+  }
+
   const dailyTabs = tabs.filter((t) => t.isDailyMenuTab);
   const confirmedDailyCount = dailyTabs.filter((t) => t.isConfirmed).length;
   const nextUnconfirmedTab =
     dailyTabs.find((t) => t.title !== selectedTab && !t.isConfirmed) || null;
   const unmatchedCount = rows.filter((r) => r.included && !r.matchedFoodId).length;
+  const kitchenFolders = folders.filter((f) => Boolean(f.matchedKitchen));
 
   return (
     <AppShell
       title="Menu Google Drive & Konfirmasi AG"
-      subtitle="Baca langsung spreadsheet menu harian setiap dapur di Google Drive, hitung gizi otomatis (Porsi Besar & Kecil), lalu konfirmasi oleh Ahli Gizi"
+      subtitle="Baca langsung spreadsheet menu harian setiap dapur di Google Drive, hitung gizi otomatis sesuai Juknis BGN (Porsi Besar & Kecil), lalu konfirmasi oleh Ahli Gizi"
       actions={
         activeSpreadsheet && (
           <a
@@ -388,6 +580,161 @@ export default function DriveSyncPage() {
         )
       }
     >
+      {/* Bulk Auto-Verify Past Periods Card */}
+      <div className="bg-gradient-to-r from-[#0f291e] to-[#14422e] text-white rounded-2xl p-5 mb-6 space-y-3.5 shadow-sm">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <div className="inline-flex items-center gap-2 text-sm font-extrabold">
+              <Zap className="h-4.5 w-4.5 text-amber-300" />
+              Verifikasi Otomatis Menu Periode Terlewat (Arsip Laporan SPPG)
+            </div>
+            <p className="text-xs text-emerald-100/85 mt-1 max-w-2xl">
+              Memindai seluruh spreadsheet periode menu yang sudah lewat tanggalnya, menghitung nilai gizi PB &amp; PK sesuai standar Juknis BGN, dan menyimpannya langsung sebagai <strong className="text-white">Terverifikasi</strong>. File template/plastik/simulasi, tanggal mendatang, dan data yang sudah tercatat otomatis dilewati.
+            </p>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-end gap-3">
+          <div>
+            <label className="block text-[11px] font-semibold text-emerald-100/80 mb-1">
+              Cakupan Dapur
+            </label>
+            <select
+              id="select-bulk-scope"
+              disabled={bulkRunning || loadingFolders}
+              value={bulkScopeFolderId}
+              onChange={(e) => setBulkScopeFolderId(e.target.value)}
+              className="rounded-xl border border-white/20 bg-white/10 text-white px-3 py-2 text-xs font-semibold min-w-[210px]"
+            >
+              <option value="ALL" className="text-[#14211b]">
+                Semua Dapur ({kitchenFolders.length} Dapur SPPG)
+              </option>
+              {kitchenFolders.map((f) => (
+                <option key={f.id} value={f.id} className="text-[#14211b]">
+                  {f.matchedKitchen!.name} ({f.matchedKitchen!.code})
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div>
+            <label className="block text-[11px] font-semibold text-emerald-100/80 mb-1">
+              Verifikasi Menu s.d. Tanggal
+            </label>
+            <input
+              id="input-bulk-cutoff"
+              type="date"
+              disabled={bulkRunning}
+              value={bulkCutoffDate}
+              onChange={(e) => setBulkCutoffDate(e.target.value)}
+              className="rounded-xl border border-white/20 bg-white/10 text-white px-3 py-2 text-xs font-num font-semibold"
+            />
+          </div>
+
+          {!bulkRunning ? (
+            <button
+              id="btn-start-bulk-verify"
+              type="button"
+              disabled={loadingFolders || kitchenFolders.length === 0}
+              onClick={handleBulkVerifyPastMenus}
+              className="inline-flex items-center gap-2 rounded-xl bg-amber-400 hover:bg-amber-300 disabled:opacity-50 text-[#14211b] px-4 py-2 text-xs font-extrabold transition-colors cursor-pointer"
+            >
+              <Zap className="h-4 w-4" />
+              Verifikasi Semua Periode Terlewat
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => {
+                stopBulkRef.current = true;
+              }}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-red-500 hover:bg-red-400 text-white px-4 py-2 text-xs font-bold cursor-pointer"
+            >
+              <Square className="h-3.5 w-3.5" /> Hentikan
+            </button>
+          )}
+        </div>
+
+        {(bulkRunning || bulkDone || bulkSummaries.length > 0) && (
+          <div className="rounded-xl bg-black/25 border border-white/15 p-3.5 space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+              <span className="font-semibold text-emerald-100 flex items-center gap-2">
+                {bulkRunning && <RefreshCw className="h-3.5 w-3.5 animate-spin text-amber-300" />}
+                {bulkDone && <CheckCircle2 className="h-4 w-4 text-emerald-300" />}
+                {bulkStatusText}
+              </span>
+              {bulkProgress.total > 0 && (
+                <span className="font-num font-bold text-amber-300">
+                  {bulkProgress.done} / {bulkProgress.total} file (
+                  {Math.round((bulkProgress.done / bulkProgress.total) * 100)}%)
+                </span>
+              )}
+            </div>
+
+            {bulkProgress.total > 0 && (
+              <div className="w-full h-2 rounded-full bg-white/15 overflow-hidden">
+                <div
+                  className="h-full bg-amber-400 transition-all duration-300"
+                  style={{
+                    width: `${Math.min(100, Math.round((bulkProgress.done / bulkProgress.total) * 100))}%`,
+                  }}
+                />
+              </div>
+            )}
+
+            <div className="flex flex-wrap gap-3 text-[11px] font-num">
+              <span className="rounded-lg bg-emerald-500/25 border border-emerald-300/30 px-2.5 py-1 text-emerald-100">
+                Hari Baru Terverifikasi: <strong>{bulkTotals.verifiedDays}</strong>
+              </span>
+              <span className="rounded-lg bg-white/10 px-2.5 py-1 text-white">
+                Log Tersimpan (PB+PK): <strong>{bulkTotals.createdLogs}</strong>
+              </span>
+              <span className="rounded-lg bg-white/10 px-2.5 py-1 text-emerald-100/80">
+                Sudah Tercatat: <strong>{bulkTotals.skippedDuplicate}</strong>
+              </span>
+              <span className="rounded-lg bg-white/10 px-2.5 py-1 text-emerald-100/80">
+                Periode Mendatang: <strong>{bulkTotals.skippedFuture}</strong>
+              </span>
+              {bulkTotals.errors > 0 && (
+                <span className="rounded-lg bg-red-500/30 px-2.5 py-1 text-red-100">
+                  Gagal Baca File: <strong>{bulkTotals.errors}</strong>
+                </span>
+              )}
+            </div>
+
+            {bulkSummaries.length > 0 && (
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2 pt-1">
+                {bulkSummaries.map((s) => (
+                  <div
+                    key={s.kitchenName}
+                    className="rounded-lg bg-white/10 px-3 py-2 text-[11px] space-y-0.5"
+                  >
+                    <div className="font-bold text-white truncate">{s.kitchenName}</div>
+                    <div className="font-num text-emerald-200/90">
+                      {s.filesProcessed} file • <strong>{s.verifiedDays} hari</strong> ({s.createdLogs} log)
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {bulkDone && (
+              <div className="pt-1 flex flex-wrap gap-4 text-xs font-semibold text-amber-200">
+                <Link href="/kitchen-logs" className="underline hover:text-white">
+                  Lihat Semua di Pencatatan Dapur →
+                </Link>
+                <Link href="/reports" className="underline hover:text-white">
+                  Buka Laporan Periodik SPPG →
+                </Link>
+                <Link href="/" className="underline hover:text-white">
+                  Lihat Dashboard Analitik →
+                </Link>
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+
       {/* Step 1: Google Drive Folder -> Spreadsheet -> Daily Tab Selector */}
       <div className="bg-white rounded-2xl border border-[#dfe5de] p-5 mb-6 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2">

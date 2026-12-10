@@ -116,8 +116,10 @@ const SYNONYM_MAP: { match: string[]; targetKeywords: string[]; defaultPcsGrams?
   { match: ["soun", "sohun"], targetKeywords: ["mie soun"] },
   { match: ["bihun"], targetKeywords: ["bihun"] },
   { match: ["macaroni", "makaroni"], targetKeywords: ["makaroni"] },
-  { match: ["roti"], targetKeywords: ["roti tawar"], defaultPcsGrams: 35 },
+  { match: ["bakpau", "bakpao", "roti"], targetKeywords: ["roti tawar"], defaultPcsGrams: 45 },
   { match: ["biskuit", "regal", "marie", "milna", "promina"], targetKeywords: ["biskuit marie"], defaultPcsGrams: 20 },
+  { match: ["kurma"], targetKeywords: ["pisang ambon"], defaultPcsGrams: 40 },
+  { match: ["kacang polong"], targetKeywords: ["kacang hijau"], defaultPcsGrams: 25 },
   { match: ["jeruk"], targetKeywords: ["jeruk manis"], defaultPcsGrams: 110, preferRawGross: true },
   { match: ["kelengkeng", "lengkeng"], targetKeywords: ["kelengkeng"], preferRawGross: true },
   { match: ["semangka"], targetKeywords: ["semangka"], preferRawGross: true },
@@ -153,14 +155,40 @@ const SYNONYM_MAP: { match: string[]; targetKeywords: string[]; defaultPcsGrams?
   { match: ["cabe", "cabai"], targetKeywords: ["cabe merah"] },
 ];
 
-function parseNum(val: unknown): number {
+export function parseNum(val: unknown): number {
   if (typeof val === "number" && Number.isFinite(val)) return val;
   if (!val) return 0;
   const s = String(val).trim();
-  if (!s || s.toUpperCase() === "FALSE" || s.toUpperCase() === "TRUE" || s === "-") return 0;
-  // Format Rp16,000 or 1,672 or 62.0
-  const cleaned = s.replace(/Rp\s?/gi, "").replace(/,/g, "").replace(/[()]/g, "").trim();
-  const n = parseFloat(cleaned);
+  if (!s || s.toUpperCase() === "FALSE" || s.toUpperCase() === "TRUE" || s === "-" || s.startsWith("#")) {
+    return 0;
+  }
+  const cleaned = s.replace(/Rp\s?/gi, "").replace(/[()\s]/g, "").trim();
+  if (!cleaned) return 0;
+
+  const hasDot = cleaned.includes(".");
+  const hasComma = cleaned.includes(",");
+  let normalized = cleaned;
+
+  if (hasDot && hasComma) {
+    // Whichever separator appears last is decimal
+    if (cleaned.lastIndexOf(",") > cleaned.lastIndexOf(".")) {
+      normalized = cleaned.replace(/\./g, "").replace(",", ".");
+    } else {
+      normalized = cleaned.replace(/,/g, "");
+    }
+  } else if (hasComma) {
+    // 1,672 or 10,000 -> thousands; 92,8 -> decimal
+    normalized = /^\d{1,3}(,\d{3})+$/.test(cleaned)
+      ? cleaned.replace(/,/g, "")
+      : cleaned.replace(",", ".");
+  } else if (hasDot) {
+    // 1.229 or 15.000 -> thousands; 66.0 or 1.5 -> decimal
+    normalized = /^\d{1,3}(\.\d{3})+$/.test(cleaned)
+      ? cleaned.replace(/\./g, "")
+      : cleaned;
+  }
+
+  const n = parseFloat(normalized);
   return Number.isFinite(n) ? n : 0;
 }
 
@@ -179,35 +207,47 @@ const MONTH_MAP: Record<string, number> = {
   des: 12, desember: 12,
 };
 
+function parseIndonesianDateString(text: string, fallbackYear: number): string | null {
+  const lower = text.toLowerCase().replace(/[.,]/g, " ");
+  const yearMatch = lower.match(/202\d/);
+  const year = yearMatch ? Number(yearMatch[0]) : fallbackYear;
+  const fullMatch = lower.match(/\b(\d{1,2})\s+([a-z]+)\b/);
+  if (fullMatch && MONTH_MAP[fullMatch[2]]) {
+    const day = Number(fullMatch[1]);
+    const month = MONTH_MAP[fullMatch[2]];
+    if (day >= 1 && day <= 31) {
+      return `${year}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+    }
+  }
+  return null;
+}
+
 export function inferDateFromSheetAndTitle(sheetName: string, spreadsheetTitle: string): string {
   const yearMatch = `${sheetName} ${spreadsheetTitle}`.match(/202\d/);
   const year = yearMatch ? Number(yearMatch[0]) : 2026;
 
-  // Case 1: sheetName contains day + month, e.g. "14 Desember 2026"
-  const fullMatch = sheetName.toLowerCase().match(/(\d{1,2})\s+([a-z]+)/);
-  if (fullMatch && MONTH_MAP[fullMatch[2]]) {
-    const dd = String(Number(fullMatch[1])).padStart(2, "0");
-    const mm = String(MONTH_MAP[fullMatch[2]]).padStart(2, "0");
-    return `${year}-${mm}-${dd}`;
-  }
+  // Case 1: sheetName contains day + month, e.g. "14 Desember 2026", "KS 2 Mar (senin)", "KS Senin 2 Maret"
+  const fromSheet = parseIndonesianDateString(sheetName, year);
+  if (fromSheet) return fromSheet;
 
-  // Case 2: sheetName is just a day number, e.g. "7", "23", "1"
-  const dayOnly = sheetName.trim().match(/^(\d{1,2})$/);
+  // Case 2: sheetName is just a day number, e.g. "7", "23", "01", "1"
+  const dayOnly = sheetName.trim().match(/^0?(\d{1,2})$/);
   if (dayOnly) {
     const day = Number(dayOnly[1]);
-    // Extract months from spreadsheetTitle, e.g. "MENU 23 Nov-4 Des" or "Periode 33 (7 - 18 Des 2026) br"
-    const lowerTitle = spreadsheetTitle.toLowerCase();
-    const foundMonths: number[] = [];
-    const tokens = lowerTitle.replace(/[^a-z0-9\s]/g, " ").split(/\s+/);
-    for (const tok of tokens) {
-      if (MONTH_MAP[tok]) foundMonths.push(MONTH_MAP[tok]);
+    if (day >= 1 && day <= 31) {
+      const lowerTitle = spreadsheetTitle.toLowerCase();
+      const foundMonths: number[] = [];
+      const tokens = lowerTitle.replace(/[^a-z0-9\s]/g, " ").split(/\s+/);
+      for (const tok of tokens) {
+        if (MONTH_MAP[tok]) foundMonths.push(MONTH_MAP[tok]);
+      }
+      let month = foundMonths[0] || 12;
+      if (foundMonths.length >= 2) {
+        // Cross-month period like "23 Nov-4 Des": high days belong to first month, low days to second month
+        month = day >= 15 ? foundMonths[0] : foundMonths[foundMonths.length - 1];
+      }
+      return `${year}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
     }
-    let month = foundMonths[0] || 12;
-    if (foundMonths.length >= 2) {
-      // Cross-month period like "23 Nov-4 Des": high days belong to first month, low days to second month
-      month = day >= 15 ? foundMonths[0] : foundMonths[foundMonths.length - 1];
-    }
-    return `${year}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
   }
 
   return "2026-12-09";
@@ -215,13 +255,52 @@ export function inferDateFromSheetAndTitle(sheetName: string, spreadsheetTitle: 
 
 export function isDailyMenuTab(tabName: string): boolean {
   const t = tabName.trim().toLowerCase();
-  if (["db", "template", "copy of template", "pa", "menu", "rekap", "sheet1"].includes(t)) {
+  if (
+    ["db", "template", "copy of template", "pa", "menu", "rekap", "sheet1", "po", "sisa", "keringan"].includes(t)
+  ) {
     return false;
   }
-  if (t.startsWith("kb3") || t.startsWith("copy of") || t.includes("template")) {
+  if (
+    t.startsWith("kb3") ||
+    t.startsWith("k3b") ||
+    t.startsWith("copy of") ||
+    t.includes("template") ||
+    t.includes("plastik") ||
+    t.includes("simulasi") ||
+    t.includes("rekap")
+  ) {
     return false;
   }
   return /\d/.test(t);
+}
+
+/**
+ * Menyaring apakah file spreadsheet di folder dapur benar-benar file periode menu
+ * (bukan template kosong, rekapan plastik, simulasi, generate akun, atau salinan duplikat).
+ */
+export function isMenuPeriodSpreadsheet(fileName: string): boolean {
+  const lower = fileName.trim().toLowerCase();
+  if (!lower) return false;
+  const blockedKeywords = [
+    "plastik",
+    "simulasi",
+    "generate akun",
+    "template menu",
+    "template fix",
+    "salinan menu",
+    "salinan salinan",
+  ];
+  if (blockedKeywords.some((kw) => lower.includes(kw))) return false;
+  if (lower.startsWith("salinan ")) return false;
+
+  // Harus mengandung nama bulan (Indonesia) atau angka periode/tanggal
+  const tokens = lower.replace(/[^a-z0-9\s]/g, " ").split(/\s+/);
+  const hasMonth = tokens.some((tok) => Boolean(MONTH_MAP[tok]));
+  const hasPeriode = lower.includes("periode") && /\d/.test(lower);
+  if (lower.includes("template") && !hasMonth && !hasPeriode) {
+    return false;
+  }
+  return hasMonth || hasPeriode;
 }
 
 export function matchSheetIngredientToFood(
@@ -331,24 +410,54 @@ export function parseKitchenMenuSheet(params: {
   };
 
   let tableHeaderRow = -1;
+  let hasOrganoleptikCol = true;
+  let explicitDateFromCell: string | null = null;
+  const fallbackYearMatch = `${sheetName} ${spreadsheetTitle}`.match(/202\d/);
+  const fallbackYear = fallbackYearMatch ? Number(fallbackYearMatch[0]) : 2026;
 
   for (let i = 0; i < Math.min(20, rows.length); i++) {
     const r = rows[i] || [];
+
+    // Cek sel TANGGAL : di baris atas sheet (misal "Senin, 29 September 2025" atau "Senin. 2 Maret 2026")
+    if (i <= 2 && !explicitDateFromCell) {
+      const rowJoined = r.join(" ");
+      if (rowJoined.toUpperCase().includes("TANGGAL")) {
+        const parsedCellDate = parseIndonesianDateString(rowJoined, fallbackYear);
+        if (parsedCellDate) explicitDateFromCell = parsedCellDate;
+      }
+    }
+
     const colD = (r[3] || "").trim().toUpperCase();
-    if (colD === "KECIL") {
+    if (colD === "JENIS PORSI") {
+      hasOrganoleptikCol = r.some((cell) => (cell || "").toLowerCase().includes("organoleptik"));
+    } else if (colD === "KECIL") {
       porsiKecil.anakSekolah = Math.round(parseNum(r[4]));
       porsiKecil.b3 = Math.round(parseNum(r[5]));
-      porsiKecil.organoleptik = Math.round(parseNum(r[6]));
-      porsiKecil.totalPorsi = Math.round(parseNum(r[7]));
-      porsiKecil.hargaPerPorsi = Math.round(parseNum(r[8]));
-      porsiKecil.kebutuhanAnggaran = Math.round(parseNum(r[10]));
+      if (hasOrganoleptikCol) {
+        porsiKecil.organoleptik = Math.round(parseNum(r[6]));
+        porsiKecil.totalPorsi = Math.round(parseNum(r[7]));
+        porsiKecil.hargaPerPorsi = Math.round(parseNum(r[8]));
+        porsiKecil.kebutuhanAnggaran = Math.round(parseNum(r[10]) || parseNum(r[9]));
+      } else {
+        porsiKecil.organoleptik = 0;
+        porsiKecil.totalPorsi = Math.round(parseNum(r[6]));
+        porsiKecil.hargaPerPorsi = Math.round(parseNum(r[7]));
+        porsiKecil.kebutuhanAnggaran = Math.round(parseNum(r[8]));
+      }
     } else if (colD === "BESAR") {
       porsiBesar.anakSekolah = Math.round(parseNum(r[4]));
       porsiBesar.b3 = Math.round(parseNum(r[5]));
-      porsiBesar.organoleptik = Math.round(parseNum(r[6]));
-      porsiBesar.totalPorsi = Math.round(parseNum(r[7]));
-      porsiBesar.hargaPerPorsi = Math.round(parseNum(r[8]));
-      porsiBesar.kebutuhanAnggaran = Math.round(parseNum(r[10]));
+      if (hasOrganoleptikCol) {
+        porsiBesar.organoleptik = Math.round(parseNum(r[6]));
+        porsiBesar.totalPorsi = Math.round(parseNum(r[7]));
+        porsiBesar.hargaPerPorsi = Math.round(parseNum(r[8]));
+        porsiBesar.kebutuhanAnggaran = Math.round(parseNum(r[10]) || parseNum(r[9]));
+      } else {
+        porsiBesar.organoleptik = 0;
+        porsiBesar.totalPorsi = Math.round(parseNum(r[6]));
+        porsiBesar.hargaPerPorsi = Math.round(parseNum(r[7]));
+        porsiBesar.kebutuhanAnggaran = Math.round(parseNum(r[8]));
+      }
     }
 
     const colA = (r[0] || "").trim().toLowerCase();
@@ -441,9 +550,14 @@ export function parseKitchenMenuSheet(params: {
     });
   }
 
+  const inferredFromName = inferDateFromSheetAndTitle(sheetName, spreadsheetTitle);
+  const hasExplicitTabDate =
+    Boolean(parseIndonesianDateString(sheetName, fallbackYear)) ||
+    /^0?\d{1,2}$/.test(sheetName.trim());
+
   return {
     sheetName,
-    inferredDate: inferDateFromSheetAndTitle(sheetName, spreadsheetTitle),
+    inferredDate: hasExplicitTabDate ? inferredFromName : explicitDateFromCell || inferredFromName,
     menuTitleSummary: menuNames.length > 0 ? menuNames.join(", ") : `Menu Harian Tab ${sheetName}`,
     porsiKecil,
     porsiBesar,
