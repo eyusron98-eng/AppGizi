@@ -183,10 +183,23 @@ export async function POST(request: Request) {
         }
 
         const tgRaw = extractCellText(getVal(row, "targetGroup")).toLowerCase();
+        const isSmallLabel =
+          tgRaw.includes("kecil") ||
+          tgRaw === "pk" ||
+          tgRaw.includes("balita") ||
+          tgRaw.includes("paud") ||
+          tgRaw.includes("tk") ||
+          tgRaw.includes("1-3") ||
+          tgRaw.includes("1_3");
         const targetGroup =
           allTargets.find(
-            (t) => t.code.toLowerCase() === tgRaw || t.name.toLowerCase().includes(tgRaw) || tgRaw.includes(t.code.toLowerCase())
-          ) || allTargets.find((t) => t.code === "SD_4_6") || allTargets[0];
+            (t) =>
+              t.code.toLowerCase() === tgRaw ||
+              t.name.toLowerCase().includes(tgRaw) ||
+              tgRaw.includes(t.code.toLowerCase())
+          ) ||
+          allTargets.find((t) => t.code === (isSmallLabel ? "PORSI_KECIL" : "PORSI_BESAR")) ||
+          allTargets[0];
 
         const mealRaw = extractCellText(getVal(row, "mealTime")).toUpperCase();
         const mealTime: MealTime = mealRaw.includes("PAGI")

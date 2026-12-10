@@ -74,8 +74,8 @@ export default function MenuCyclesPage() {
     setRecipes(rRes.recipes || []);
     const tList: SimpleOption[] = tRes.targetGroups || [];
     setTargetGroups(tList);
-    const sd46 = tList.find((x) => x.code === "SD_4_6") || tList[0];
-    if (sd46 && !targetGroupId) setTargetGroupId(sd46.id);
+    const pb = tList.find((x) => x.code === "PORSI_BESAR") || tList[0];
+    if (pb && !targetGroupId) setTargetGroupId(pb.id);
   }
 
   useEffect(() => {
@@ -96,8 +96,8 @@ export default function MenuCyclesPage() {
       setRecipes(rRes.recipes || []);
       const tList: SimpleOption[] = tRes.targetGroups || [];
       setTargetGroups(tList);
-      const sd46 = tList.find((x) => x.code === "SD_4_6") || tList[0];
-      if (sd46) setTargetGroupId(sd46.id);
+      const pb = tList.find((x) => x.code === "PORSI_BESAR") || tList[0];
+      if (pb) setTargetGroupId(pb.id);
     });
     return () => {
       cancelled = true;

@@ -174,10 +174,10 @@ export default function DriveSyncPage() {
         setFoods(foodsRes.foods || []);
         const tgList: TargetGroupOpt[] = tgRes.targetGroups || [];
         setTargetGroups(tgList);
-        const sd46 = tgList.find((g) => g.code === "SD_4_6") || tgList[0];
-        const sd13 = tgList.find((g) => g.code === "SD_1_3") || tgList[0];
-        if (sd46) setTargetBesarId(sd46.id);
-        if (sd13) setTargetKecilId(sd13.id);
+        const pb = tgList.find((g) => g.code === "PORSI_BESAR") || tgList[0];
+        const pk = tgList.find((g) => g.code === "PORSI_KECIL") || tgList[tgList.length - 1];
+        if (pb) setTargetBesarId(pb.id);
+        if (pk) setTargetKecilId(pk.id);
       })
       .finally(() => {
         if (!cancelled) setLoadingFolders(false);

@@ -61,7 +61,7 @@ export default function LoginPage() {
             <ul className="mt-8 space-y-3.5 text-sm text-emerald-100/90">
               {[
                 "Kalkulator gizi transparan (Berat Kotor BDD, Matang Fk, URT, & Serapan Minyak)",
-                "Siklus menu standar untuk 8 kelompok sasaran MBG (PAUD, SD, SMP/SMA, Bumil, Busui, Balita)",
+                "Standar Juknis BGN untuk Porsi Besar (30–35% AKG) & Porsi Kecil (20–25% AKG)",
                 "Pencatatan harian dapur mobile-friendly dengan verifikasi Ahli Gizi",
                 "Export Laporan Periodik SPPG siap cetak (PDF) & multi-sheet Excel (.xlsx)",
               ].map((item) => (

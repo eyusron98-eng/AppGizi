@@ -31,97 +31,30 @@ interface SeedFood {
   urts: { unitName: string; gramsPerUnit: number }[];
 }
 
-// Standar Gizi 1x Makan MBG sesuai Juknis BGN & Pedoman Standar Gizi MBG Kemenkes (Permenkes 28/2019):
-// - Porsi Kecil (Balita, PAUD/TK/RA, SD Kelas 1–3): 20–25% AKG harian
-// - Porsi Besar (SD Kelas 4–6, SMP, SMA, Ibu Hamil, Ibu Menyusui): 30–35% AKG harian
+// Standar Gizi 1x Makan MBG sesuai Juknis BGN (Permenkes 28/2019):
+// Cukup 2 kategori utama dapur SPPG: Porsi Besar (30–35% AKG) & Porsi Kecil (20–25% AKG)
 const TARGET_GROUPS = [
   {
-    code: "BALITA",
-    name: "Balita (1–3 Tahun • Porsi Kecil)",
-    ageRange: "1–3 tahun",
-    portionScale: 0.65,
+    code: "PORSI_BESAR",
+    name: "Porsi Besar",
+    ageRange: "Juknis BGN 30–35% AKG",
+    portionScale: 1.0,
     sortOrder: 1,
-    akgEnergi: 1350, akgProtein: 20, akgLemak: 45, akgKarbo: 215, akgSerat: 19,
-    akgKalsium: 650, akgBesi: 7, akgNatrium: 800, akgZinc: 3, akgVitA: 400, akgVitC: 40,
-    bgnMinPct: 20, bgnMaxPct: 25,
-    morningPct: 20, lunchPct: 22.5, snackPct: 15,
+    akgEnergi: 1950, akgProtein: 53, akgLemak: 65, akgKarbo: 290, akgSerat: 28,
+    akgKalsium: 1200, akgBesi: 8, akgNatrium: 1300, akgZinc: 8, akgVitA: 600, akgVitC: 50,
+    bgnMinPct: 30, bgnMaxPct: 35,
+    morningPct: 30, lunchPct: 32.5, snackPct: 15,
   },
   {
-    code: "PAUD_TK",
-    name: "PAUD / TK / RA (Porsi Kecil)",
-    ageRange: "4–6 tahun",
-    portionScale: 0.72,
-    sortOrder: 2,
-    akgEnergi: 1400, akgProtein: 25, akgLemak: 50, akgKarbo: 220, akgSerat: 20,
-    akgKalsium: 1000, akgBesi: 10, akgNatrium: 900, akgZinc: 5, akgVitA: 450, akgVitC: 45,
-    bgnMinPct: 20, bgnMaxPct: 25,
-    morningPct: 20, lunchPct: 22.5, snackPct: 15,
-  },
-  {
-    code: "SD_1_3",
-    name: "SD / MI Kelas 1–3 (Porsi Kecil)",
-    ageRange: "7–9 tahun",
+    code: "PORSI_KECIL",
+    name: "Porsi Kecil",
+    ageRange: "Juknis BGN 20–25% AKG",
     portionScale: 0.80,
-    sortOrder: 3,
+    sortOrder: 2,
     akgEnergi: 1650, akgProtein: 40, akgLemak: 55, akgKarbo: 250, akgSerat: 23,
     akgKalsium: 1000, akgBesi: 10, akgNatrium: 1000, akgZinc: 5, akgVitA: 500, akgVitC: 45,
     bgnMinPct: 20, bgnMaxPct: 25,
     morningPct: 20, lunchPct: 22.5, snackPct: 15,
-  },
-  {
-    code: "SD_4_6",
-    name: "SD / MI Kelas 4–6 (Porsi Besar)",
-    ageRange: "10–12 tahun",
-    portionScale: 0.92,
-    sortOrder: 4,
-    akgEnergi: 1950, akgProtein: 53, akgLemak: 65, akgKarbo: 290, akgSerat: 28,
-    akgKalsium: 1200, akgBesi: 8, akgNatrium: 1300, akgZinc: 8, akgVitA: 600, akgVitC: 50,
-    bgnMinPct: 30, bgnMaxPct: 35,
-    morningPct: 25, lunchPct: 32.5, snackPct: 15,
-  },
-  {
-    code: "SMP",
-    name: "SMP / MTs (Porsi Besar)",
-    ageRange: "13–15 tahun",
-    portionScale: 1.0,
-    sortOrder: 5,
-    akgEnergi: 2225, akgProtein: 68, akgLemak: 75, akgKarbo: 325, akgSerat: 31,
-    akgKalsium: 1200, akgBesi: 13, akgNatrium: 1500, akgZinc: 10, akgVitA: 600, akgVitC: 70,
-    bgnMinPct: 30, bgnMaxPct: 35,
-    morningPct: 25, lunchPct: 32.5, snackPct: 15,
-  },
-  {
-    code: "SMA",
-    name: "SMA / MA / SMK (Porsi Besar)",
-    ageRange: "16–18 tahun",
-    portionScale: 1.08,
-    sortOrder: 6,
-    akgEnergi: 2375, akgProtein: 70, akgLemak: 78, akgKarbo: 350, akgSerat: 33,
-    akgKalsium: 1200, akgBesi: 13, akgNatrium: 1600, akgZinc: 10, akgVitA: 650, akgVitC: 83,
-    bgnMinPct: 30, bgnMaxPct: 35,
-    morningPct: 25, lunchPct: 32.5, snackPct: 15,
-  },
-  {
-    code: "BUMIL",
-    name: "Ibu Hamil (Trimester 2–3 • Porsi Besar)",
-    ageRange: "Dewasa +300 kkal",
-    portionScale: 1.12,
-    sortOrder: 7,
-    akgEnergi: 2460, akgProtein: 76.5, akgLemak: 62.3, akgKarbo: 385, akgSerat: 36,
-    akgKalsium: 1200, akgBesi: 27, akgNatrium: 1500, akgZinc: 12, akgVitA: 900, akgVitC: 85,
-    bgnMinPct: 30, bgnMaxPct: 35,
-    morningPct: 25, lunchPct: 32.5, snackPct: 15,
-  },
-  {
-    code: "BUSUI",
-    name: "Ibu Menyusui (0–6 Bulan • Porsi Besar)",
-    ageRange: "Dewasa +330 kkal",
-    portionScale: 1.15,
-    sortOrder: 8,
-    akgEnergi: 2565, akgProtein: 77.5, akgLemak: 62.3, akgKarbo: 395, akgSerat: 37,
-    akgKalsium: 1200, akgBesi: 18, akgNatrium: 1500, akgZinc: 13, akgVitA: 950, akgVitC: 120,
-    bgnMinPct: 30, bgnMaxPct: 35,
-    morningPct: 25, lunchPct: 32.5, snackPct: 15,
   },
 ];
 
@@ -652,7 +585,7 @@ async function main() {
     where: { email: { in: ["kepala.bdg@appgizi.id", "gizi.bdg@appgizi.id", "dapur.sukajadi@appgizi.id"] } },
   });
 
-  // 1. Seed Target Groups (AKG Permenkes 28/2019 & Standar MBG BGN)
+  // 1. Seed 2 Kategori Porsi Utama (Porsi Besar & Porsi Kecil — Standar Juknis BGN)
   const targetGroupMap = new Map<string, { id: string } & TargetGroupRef>();
   for (const tg of TARGET_GROUPS) {
     const saved = await prisma.targetGroup.upsert({
@@ -662,7 +595,43 @@ async function main() {
     });
     targetGroupMap.set(saved.code, saved);
   }
-  console.log(`✓ ${TARGET_GROUPS.length} kelompok sasaran AKG MBG siap`);
+
+  // Migrasi aman data lama (KitchenDailyLog & MenuCycleItem) dari kelompok jenjang ke PORSI_BESAR / PORSI_KECIL
+  const porsiBesarId = targetGroupMap.get("PORSI_BESAR")!.id;
+  const porsiKecilId = targetGroupMap.get("PORSI_KECIL")!.id;
+  const legacyTargets = await prisma.targetGroup.findMany({
+    where: { code: { notIn: ["PORSI_BESAR", "PORSI_KECIL"] } },
+  });
+  if (legacyTargets.length > 0) {
+    const smallCodes = new Set(["BALITA", "PAUD_TK", "SD_1_3"]);
+    const legacySmallIds = legacyTargets.filter((t) => smallCodes.has(t.code)).map((t) => t.id);
+    const legacyLargeIds = legacyTargets.filter((t) => !smallCodes.has(t.code)).map((t) => t.id);
+
+    if (legacySmallIds.length > 0) {
+      await prisma.kitchenDailyLog.updateMany({
+        where: { targetGroupId: { in: legacySmallIds } },
+        data: { targetGroupId: porsiKecilId },
+      });
+      await prisma.menuCycleItem.updateMany({
+        where: { targetGroupId: { in: legacySmallIds } },
+        data: { targetGroupId: porsiKecilId },
+      });
+    }
+    if (legacyLargeIds.length > 0) {
+      await prisma.kitchenDailyLog.updateMany({
+        where: { targetGroupId: { in: legacyLargeIds } },
+        data: { targetGroupId: porsiBesarId },
+      });
+      await prisma.menuCycleItem.updateMany({
+        where: { targetGroupId: { in: legacyLargeIds } },
+        data: { targetGroupId: porsiBesarId },
+      });
+    }
+    await prisma.targetGroup.deleteMany({
+      where: { code: { notIn: ["PORSI_BESAR", "PORSI_KECIL"] } },
+    });
+  }
+  console.log("✓ 2 kategori porsi Juknis BGN siap (Porsi Besar & Porsi Kecil)");
 
   // 2. Seed Food Items (TKPI / DKBM / ING) + URT
   const foodMap = new Map<string, FoodNutrientSource & { id: string }>();
@@ -946,8 +915,8 @@ async function main() {
       const rCode = recipeCodes[(day - 1) % recipeCodes.length];
       const recipe = recipeMap.get(rCode)!;
       cycleItems.push(
-        { dayNumber: day, mealTime: "MAKAN_SIANG", targetGroupId: targetGroupMap.get("SD_1_3")!.id, recipeId: recipe.id, portionMultiplier: 0.8 },
-        { dayNumber: day, mealTime: "MAKAN_SIANG", targetGroupId: targetGroupMap.get("SD_4_6")!.id, recipeId: recipe.id, portionMultiplier: 1.0 }
+        { dayNumber: day, mealTime: "MAKAN_SIANG", targetGroupId: targetGroupMap.get("PORSI_KECIL")!.id, recipeId: recipe.id, portionMultiplier: 0.8 },
+        { dayNumber: day, mealTime: "MAKAN_SIANG", targetGroupId: targetGroupMap.get("PORSI_BESAR")!.id, recipeId: recipe.id, portionMultiplier: 1.0 }
       );
     }
 

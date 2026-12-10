@@ -180,8 +180,8 @@ export default function KitchenLogsPage() {
       if (kList.length > 0) setKitchenId(kList[0].id);
       const tgList: TargetGroupOption[] = tgRes.targetGroups || [];
       setTargetGroups(tgList);
-      const sd46 = tgList.find((g) => g.code === "SD_4_6") || tgList[0];
-      if (sd46) setTargetGroupId(sd46.id);
+      const pb = tgList.find((g) => g.code === "PORSI_BESAR") || tgList[0];
+      if (pb) setTargetGroupId(pb.id);
       setRecipes(rRes.recipes || []);
       setFoods(fRes.foods || []);
     });

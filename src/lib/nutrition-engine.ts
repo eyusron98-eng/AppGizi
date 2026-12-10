@@ -220,7 +220,7 @@ export function computeEffectiveGrams(input: CalculationIngredientInput): {
   }
 }
 
-const SMALL_PORTION_CODES = new Set(["BALITA", "PAUD_TK", "SD_1_3"]);
+const SMALL_PORTION_CODES = new Set(["PORSI_KECIL", "BALITA", "PAUD_TK", "SD_1_3"]);
 
 /**
  * Mengembalikan rentang persentase kecukupan gizi 1× makan MBG sesuai Juknis BGN:

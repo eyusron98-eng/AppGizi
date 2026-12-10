@@ -98,12 +98,12 @@ export async function POST(request: Request) {
 
     const tgBesar =
       (targetGroupBesarId && targetGroups.find((g) => g.id === targetGroupBesarId)) ||
-      targetGroups.find((g) => g.code === "SD_4_6") ||
+      targetGroups.find((g) => g.code === "PORSI_BESAR") ||
       targetGroups[0];
     const tgKecil =
       (targetGroupKecilId && targetGroups.find((g) => g.id === targetGroupKecilId)) ||
-      targetGroups.find((g) => g.code === "SD_1_3") ||
-      targetGroups[0];
+      targetGroups.find((g) => g.code === "PORSI_KECIL") ||
+      targetGroups[targetGroups.length - 1];
 
     const foodCandidates: FoodCandidate[] = rawFoods.map((f) => ({
       ...f,
