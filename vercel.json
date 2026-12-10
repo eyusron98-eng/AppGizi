@@ -11,6 +11,9 @@
     },
     "src/app/api/excel-sync/**/*.ts": {
       "maxDuration": 30
+    },
+    "src/app/api/keuangan/**/*.ts": {
+      "maxDuration": 30
     }
   }
 }
