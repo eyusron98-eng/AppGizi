@@ -158,13 +158,14 @@ export default function DashboardPage() {
           >
             <FileSpreadsheet className="h-4 w-4 text-emerald-700" />
             <span className="hidden sm:inline">Handbook &amp; Laporan SPPG</span>
+            <span className="sm:hidden">Laporan</span>
           </Link>
         </>
       }
     >
       {/* Filter Bar */}
-      <div className="bg-white rounded-2xl border border-[#dfe5de] p-4 mb-6 flex flex-wrap items-end gap-3">
-        <div className="flex-1 min-w-[200px]">
+      <div className="bg-white rounded-2xl border border-[#dfe5de] p-3.5 sm:p-4 mb-5 sm:mb-6 grid grid-cols-2 sm:flex sm:flex-wrap items-end gap-2.5 sm:gap-3">
+        <div className="col-span-2 sm:flex-1 sm:min-w-[200px]">
           <label className="block text-xs font-semibold text-[#52635b] mb-1">Unit SPPG</label>
           <select
             id="filter-dashboard-sppg"
@@ -186,7 +187,7 @@ export default function DashboardPage() {
             type="date"
             value={startDate}
             onChange={(e) => setStartDate(e.target.value)}
-            className="rounded-xl border border-[#dfe5de] bg-[#f9faf8] px-3 py-2 text-sm focus:border-emerald-700 focus:outline-none"
+            className="w-full rounded-xl border border-[#dfe5de] bg-[#f9faf8] px-2.5 sm:px-3 py-2 text-xs sm:text-sm focus:border-emerald-700 focus:outline-none"
           />
         </div>
         <div>
@@ -195,7 +196,7 @@ export default function DashboardPage() {
             type="date"
             value={endDate}
             onChange={(e) => setEndDate(e.target.value)}
-            className="rounded-xl border border-[#dfe5de] bg-[#f9faf8] px-3 py-2 text-sm focus:border-emerald-700 focus:outline-none"
+            className="w-full rounded-xl border border-[#dfe5de] bg-[#f9faf8] px-2.5 sm:px-3 py-2 text-xs sm:text-sm focus:border-emerald-700 focus:outline-none"
           />
         </div>
         <div className="text-xs text-[#52635b] ml-auto hidden xl:block">
@@ -205,8 +206,8 @@ export default function DashboardPage() {
       </div>
 
       {/* KPI Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4 mb-5">
-        <div className="bg-white rounded-2xl border border-[#dfe5de] p-5">
+      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3.5 sm:gap-4 mb-5">
+        <div className="bg-white rounded-2xl border border-[#dfe5de] p-4 sm:p-5">
           <div className="flex items-center justify-between">
             <span className="text-xs font-semibold text-[#52635b]">Total Porsi Tersaji</span>
             <Utensils className="h-4.5 w-4.5 text-emerald-700" />
@@ -220,7 +221,7 @@ export default function DashboardPage() {
           </div>
         </div>
 
-        <div className="bg-white rounded-2xl border border-[#dfe5de] p-5">
+        <div className="bg-white rounded-2xl border border-[#dfe5de] p-4 sm:p-5">
           <div className="flex items-center justify-between">
             <span className="text-xs font-semibold text-[#52635b]">Kepatuhan Standar AKG</span>
             <CheckCircle2 className="h-4.5 w-4.5 text-emerald-700" />
@@ -233,7 +234,7 @@ export default function DashboardPage() {
           </div>
         </div>
 
-        <div className="bg-white rounded-2xl border border-[#dfe5de] p-5">
+        <div className="bg-white rounded-2xl border border-[#dfe5de] p-4 sm:p-5">
           <div className="flex items-center justify-between">
             <span className="text-xs font-semibold text-[#52635b]">Rata-rata Energi / Protein</span>
             <Activity className="h-4.5 w-4.5 text-amber-600" />
@@ -250,7 +251,7 @@ export default function DashboardPage() {
           </div>
         </div>
 
-        <div className="bg-white rounded-2xl border border-[#dfe5de] p-5">
+        <div className="bg-white rounded-2xl border border-[#dfe5de] p-4 sm:p-5">
           <div className="flex items-center justify-between">
             <span className="text-xs font-semibold text-[#52635b]">Status Verifikasi Ahli Gizi</span>
             <Clock className="h-4.5 w-4.5 text-sky-700" />

@@ -22,6 +22,11 @@ export const metadata: Metadata = {
   icons: {
     icon: "/icon.svg",
   },
+  formatDetection: {
+    telephone: false,
+    email: false,
+    address: false,
+  },
 };
 
 export const viewport: Viewport = {
@@ -37,7 +42,7 @@ export default function RootLayout({
 }>) {
   return (
     <html lang="id" className={`${jakarta.variable} ${jetbrains.variable} h-full antialiased`}>
-      <body className="min-h-full flex flex-col bg-[#f7f8f5] text-[#14211b]">{children}</body>
+      <body className="min-h-full flex flex-col bg-[#f7f8f5] text-[#14211b] overflow-x-hidden">{children}</body>
     </html>
   );
 }

@@ -55,17 +55,52 @@ body {
   background: #94a399;
 }
 
-/* Official SPPG Print-to-PDF Stylesheet */
+/* Mobile & iPad touch ergonomics */
+html {
+  -webkit-tap-highlight-color: transparent;
+}
+
+@media (max-width: 767px) {
+  input[type="text"],
+  input[type="email"],
+  input[type="password"],
+  input[type="number"],
+  input[type="date"],
+  select,
+  textarea {
+    font-size: 16px;
+  }
+}
+
+/* Official SPPG Handbook Print-to-PDF Stylesheet (A4 Portrait — konsisten di Desktop, iPad & HP) */
 @media print {
   @page {
     size: A4 portrait;
-    margin: 12mm;
+    margin: 10mm 11mm;
   }
 
+  * {
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
+  html,
   body {
     background: #ffffff !important;
     color: #111827 !important;
-    font-size: 11px !important;
+    font-size: 10px !important;
+    line-height: 1.35 !important;
+    overflow: visible !important;
+    width: 100% !important;
+    margin: 0 !important;
+    padding: 0 !important;
+  }
+
+  a,
+  a[href^="tel"],
+  a[href^="mailto"] {
+    color: inherit !important;
+    text-decoration: none !important;
   }
 
   .no-print {
@@ -76,27 +111,112 @@ body {
     display: block !important;
   }
 
-  .print-container {
-    box-shadow: none !important;
-    border: none !important;
+  main {
     padding: 0 !important;
     margin: 0 !important;
     max-width: 100% !important;
+    width: 100% !important;
   }
 
-  .page-break-avoid {
-    break-inside: avoid;
-    page-break-inside: avoid;
+  .print-container {
+    box-shadow: none !important;
+    border: none !important;
+    border-radius: 0 !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    max-width: 100% !important;
+    width: 100% !important;
+  }
+
+  .print-overflow-visible {
+    overflow: visible !important;
+  }
+
+  .print-kop-row {
+    display: flex !important;
+    flex-direction: row !important;
+    align-items: center !important;
+    gap: 12px !important;
+    padding-bottom: 8px !important;
+  }
+
+  .print-kop-logo {
+    width: 64px !important;
+    height: 64px !important;
+    flex-shrink: 0 !important;
+  }
+
+  .print-kop-spacer {
+    display: block !important;
+    width: 64px !important;
+    flex-shrink: 0 !important;
+  }
+
+  .print-grid-4 {
+    display: grid !important;
+    grid-template-columns: repeat(4, minmax(0, 1fr)) !important;
+    gap: 6px !important;
+  }
+
+  .print-grid-7 {
+    display: grid !important;
+    grid-template-columns: repeat(7, minmax(0, 1fr)) !important;
+    gap: 4px !important;
+  }
+
+  .print-menu-top {
+    display: grid !important;
+    grid-template-columns: 155px minmax(0, 1fr) !important;
+    gap: 10px !important;
+    align-items: start !important;
+  }
+
+  .print-menu-top-nophoto {
+    display: block !important;
+  }
+
+  .print-menu-photo {
+    width: 155px !important;
+    height: 112px !important;
+    object-fit: cover !important;
+    border-radius: 8px !important;
+  }
+
+  .print-sig-grid {
+    display: grid !important;
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+    gap: 24px !important;
+  }
+
+  .print-page-break {
+    break-before: page !important;
+    page-break-before: always !important;
+  }
+
+  .page-break-avoid,
+  .print-card {
+    break-inside: avoid !important;
+    page-break-inside: avoid !important;
+  }
+
+  .print-card {
+    margin-bottom: 10px !important;
+    border-radius: 10px !important;
+  }
+
+  .print-compact-pad {
+    padding: 8px 10px !important;
   }
 
   table {
     border-collapse: collapse !important;
     width: 100% !important;
+    font-size: 9px !important;
   }
 
   th,
   td {
     border: 1px solid #d1d5db !important;
-    padding: 4px 6px !important;
+    padding: 3px 5px !important;
   }
 }

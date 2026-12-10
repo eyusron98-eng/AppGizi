@@ -909,11 +909,11 @@ export default function KitchenLogsPage() {
       ) : (
         /* History & Verification Tab */
         <div className="space-y-4">
-          <div className="bg-white rounded-2xl border border-[#dfe5de] p-4 flex flex-wrap items-center gap-3">
+          <div className="bg-white rounded-2xl border border-[#dfe5de] p-3.5 sm:p-4 grid grid-cols-1 sm:flex sm:flex-wrap items-center gap-2.5 sm:gap-3">
             <select
               value={filterKitchenId}
               onChange={(e) => setFilterKitchenId(e.target.value)}
-              className="rounded-xl border border-[#dfe5de] bg-[#f9faf8] px-3 py-2 text-xs sm:text-sm"
+              className="w-full sm:w-auto rounded-xl border border-[#dfe5de] bg-[#f9faf8] px-3 py-2 text-xs sm:text-sm"
             >
               <option value="">Semua Dapur</option>
               {kitchens.map((k) => (
@@ -926,7 +926,7 @@ export default function KitchenLogsPage() {
             <select
               value={filterStatus}
               onChange={(e) => setFilterStatus(e.target.value)}
-              className="rounded-xl border border-[#dfe5de] bg-[#f9faf8] px-3 py-2 text-xs sm:text-sm"
+              className="w-full sm:w-auto rounded-xl border border-[#dfe5de] bg-[#f9faf8] px-3 py-2 text-xs sm:text-sm"
             >
               <option value="">Semua Status Verifikasi</option>
               <option value="SUBMITTED">Menunggu Verifikasi</option>
@@ -935,13 +935,110 @@ export default function KitchenLogsPage() {
               <option value="REJECTED">Perlu Revisi</option>
             </select>
 
-            <span className="ml-auto text-xs font-num text-[#52635b]">
+            <span className="sm:ml-auto text-xs font-num text-[#52635b]">
               Menampilkan <strong>{logs.length}</strong> catatan harian
             </span>
           </div>
 
           <div className="bg-white rounded-2xl border border-[#dfe5de] overflow-hidden">
-            <div className="overflow-x-auto">
+            {/* Mobile Card List (< md) */}
+            <div className="md:hidden divide-y divide-[#eef1ec]">
+              {logs.map((l) => (
+                <div key={l.id} className="p-3.5 space-y-2.5">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                        <span className="font-num font-bold text-[#14211b]">{l.logDate.slice(0, 10)}</span>
+                        <span className="text-[#94a39c]">•</span>
+                        <span className="font-semibold text-emerald-900 truncate">{l.kitchen.name}</span>
+                      </div>
+                      <div className="text-xs font-bold text-[#14211b] flex items-center gap-1.5 mt-0.5">
+                        <span className="truncate">{l.targetGroup.name}</span>
+                        {l.photoUrl && (
+                          <span title="Foto menu tersedia" className="inline-flex items-center text-emerald-700 shrink-0">
+                            <Camera className="h-3.5 w-3.5" />
+                          </span>
+                        )}
+                      </div>
+                      <div className="text-xs text-[#52635b] line-clamp-2 mt-0.5">{l.menuTitle}</div>
+                    </div>
+                    <div className="text-right shrink-0">
+                      <div className="text-xs font-num font-extrabold text-[#14211b]">
+                        {l.portionsActual.toLocaleString("id-ID")}
+                      </div>
+                      <div className="text-[10px] text-[#52635b]">porsi</div>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-3 gap-1.5 rounded-xl bg-[#f7f8f5] border border-[#e7ece6] p-2 text-center font-num">
+                    <div>
+                      <div className="text-[10px] font-sans text-[#52635b]">Energi</div>
+                      <div className="text-xs font-bold text-[#14211b]">{l.snapEnergi} kkal</div>
+                    </div>
+                    <div>
+                      <div className="text-[10px] font-sans text-[#52635b]">Prot / Lemak</div>
+                      <div className="text-xs font-bold text-[#14211b]">{l.snapProtein}g / {l.snapLemak}g</div>
+                    </div>
+                    <div>
+                      <div className="text-[10px] font-sans text-[#52635b]">KH / Serat</div>
+                      <div className="text-xs font-bold text-[#14211b]">{l.snapKarbo}g / {l.snapSerat}g</div>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <ComplianceBadge status={l.complianceStatus} />
+                    <LogStatusBadge status={l.status} />
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                    <button
+                      type="button"
+                      onClick={() => setDetailLog(l)}
+                      className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-xl border border-[#dfe5de] bg-white px-3 py-2 text-xs font-semibold hover:bg-[#f1f4ee] cursor-pointer"
+                    >
+                      <Eye className="h-3.5 w-3.5" /> Detail
+                    </button>
+                    {canVerify && l.status === "SUBMITTED" && (
+                      <button
+                        type="button"
+                        onClick={() => handleVerify(l.id, "VERIFIED")}
+                        className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 px-3 py-2 text-xs font-semibold text-white cursor-pointer"
+                      >
+                        <CheckCircle2 className="h-3.5 w-3.5" /> Verifikasi
+                      </button>
+                    )}
+                    {(canEditDeleteVerified || (canCreate && l.status !== "VERIFIED")) && (
+                      <button
+                        type="button"
+                        onClick={() => openEditModal(l)}
+                        className="inline-flex items-center justify-center gap-1 rounded-xl border border-amber-300 bg-amber-50 hover:bg-amber-100 px-3 py-2 text-xs font-semibold text-amber-900 cursor-pointer"
+                      >
+                        <Pencil className="h-3.5 w-3.5" /> Edit
+                      </button>
+                    )}
+                    {(canEditDeleteVerified || (canCreate && l.status !== "VERIFIED")) && (
+                      <button
+                        type="button"
+                        disabled={deletingId === l.id}
+                        onClick={() => handleDeleteLog(l)}
+                        aria-label="Hapus catatan gizi"
+                        className="inline-flex items-center justify-center rounded-xl border border-rose-200 bg-rose-50 hover:bg-rose-100 disabled:opacity-50 px-3 py-2 text-xs font-semibold text-rose-800 cursor-pointer"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    )}
+                  </div>
+                </div>
+              ))}
+              {logs.length === 0 && (
+                <div className="py-10 text-center text-xs text-[#52635b] px-4">
+                  Belum ada catatan produksi dapur untuk filter ini.
+                </div>
+              )}
+            </div>
+
+            {/* Tablet Landscape & Desktop Table (>= md) */}
+            <div className="hidden md:block overflow-x-auto">
               <table className="w-full text-xs">
                 <thead className="bg-[#f7f8f5] border-b border-[#dfe5de] text-left text-[11px] font-semibold text-[#52635b]">
                   <tr>
@@ -1056,14 +1153,14 @@ export default function KitchenLogsPage() {
 
       {/* Detail Snapshot Modal */}
       {detailLog && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4">
-          <div className="bg-white rounded-2xl border border-[#dfe5de] max-w-3xl w-full max-h-[88vh] flex flex-col overflow-hidden shadow-xl">
-            <div className="flex items-center justify-between px-6 py-4 border-b border-[#dfe5de]">
-              <div>
-                <h3 className="text-base font-bold text-[#14211b]">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-2 sm:p-4">
+          <div className="bg-white rounded-2xl border border-[#dfe5de] max-w-3xl w-full max-h-[94vh] sm:max-h-[88vh] flex flex-col overflow-hidden shadow-xl">
+            <div className="flex items-center justify-between px-4 sm:px-6 py-3.5 sm:py-4 border-b border-[#dfe5de] gap-2">
+              <div className="min-w-0">
+                <h3 className="text-sm sm:text-base font-bold text-[#14211b] truncate">
                   Detail Snapshot Gizi — {detailLog.kitchen.name}
                 </h3>
-                <p className="text-xs text-[#52635b]">
+                <p className="text-[11px] sm:text-xs text-[#52635b]">
                   {detailLog.logDate.slice(0, 10)} • {detailLog.targetGroup.name} •{" "}
                   {detailLog.portionsActual.toLocaleString("id-ID")} porsi aktual
                 </p>
@@ -1071,13 +1168,13 @@ export default function KitchenLogsPage() {
               <button
                 type="button"
                 onClick={() => setDetailLog(null)}
-                className="p-1.5 rounded-lg hover:bg-[#f1f4ee] cursor-pointer"
+                className="p-2 rounded-lg hover:bg-[#f1f4ee] cursor-pointer shrink-0"
               >
                 <X className="h-5 w-5" />
               </button>
             </div>
 
-            <div className="p-6 overflow-y-auto space-y-4">
+            <div className="p-4 sm:p-6 overflow-y-auto space-y-4">
               <div className="flex flex-wrap items-center gap-2">
                 <ComplianceBadge status={detailLog.complianceStatus} />
                 <LogStatusBadge status={detailLog.status} />
@@ -1142,33 +1239,35 @@ export default function KitchenLogsPage() {
 
               <div>
                 <div className="text-xs font-bold text-[#14211b] mb-2">Rincian Bahan Terpakai (Snapshot Audit)</div>
-                <table className="w-full text-xs border border-[#dfe5de] rounded-xl overflow-hidden">
-                  <thead className="bg-[#f7f8f5] text-[#52635b]">
-                    <tr>
-                      <th className="py-2 px-3 text-left">Bahan (Sumber)</th>
-                      <th className="py-2 px-2 text-right">Input</th>
-                      <th className="py-2 px-2 text-right">BDD Eff.</th>
-                      <th className="py-2 px-2 text-right">Energi</th>
-                      <th className="py-2 px-2 text-right">Prot</th>
-                      <th className="py-2 px-3 text-right">KH</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-[#eef1ec] font-num">
-                    {detailLog.items.map((it) => (
-                      <tr key={it.id}>
-                        <td className="py-2 px-3 font-sans font-medium text-[#14211b]">
-                          {it.foodNameSnap}{" "}
-                          <span className="text-[10px] text-[#52635b]">({it.foodSourceSnap})</span>
-                        </td>
-                        <td className="py-2 px-2 text-right">{it.quantity} g</td>
-                        <td className="py-2 px-2 text-right">{it.effectiveGrams} g</td>
-                        <td className="py-2 px-2 text-right font-semibold">{it.energi} kkal</td>
-                        <td className="py-2 px-2 text-right">{it.protein} g</td>
-                        <td className="py-2 px-3 text-right">{it.karbohidrat} g</td>
+                <div className="overflow-x-auto rounded-xl border border-[#dfe5de]">
+                  <table className="w-full text-xs">
+                    <thead className="bg-[#f7f8f5] text-[#52635b]">
+                      <tr>
+                        <th className="py-2 px-3 text-left">Bahan (Sumber)</th>
+                        <th className="py-2 px-2 text-right whitespace-nowrap">Input</th>
+                        <th className="py-2 px-2 text-right whitespace-nowrap">BDD Eff.</th>
+                        <th className="py-2 px-2 text-right whitespace-nowrap">Energi</th>
+                        <th className="py-2 px-2 text-right whitespace-nowrap">Prot</th>
+                        <th className="py-2 px-3 text-right whitespace-nowrap">KH</th>
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
+                    </thead>
+                    <tbody className="divide-y divide-[#eef1ec] font-num">
+                      {detailLog.items.map((it) => (
+                        <tr key={it.id}>
+                          <td className="py-2 px-3 font-sans font-medium text-[#14211b]">
+                            {it.foodNameSnap}{" "}
+                            <span className="text-[10px] text-[#52635b]">({it.foodSourceSnap})</span>
+                          </td>
+                          <td className="py-2 px-2 text-right whitespace-nowrap">{it.quantity} g</td>
+                          <td className="py-2 px-2 text-right whitespace-nowrap">{it.effectiveGrams} g</td>
+                          <td className="py-2 px-2 text-right font-semibold whitespace-nowrap">{it.energi} kkal</td>
+                          <td className="py-2 px-2 text-right whitespace-nowrap">{it.protein} g</td>
+                          <td className="py-2 px-3 text-right whitespace-nowrap">{it.karbohidrat} g</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
               </div>
 
               {detailLog.notes && (
@@ -1179,7 +1278,7 @@ export default function KitchenLogsPage() {
             </div>
 
             {(canVerify || canEditDeleteVerified) && (
-              <div className="px-6 py-3.5 border-t border-[#dfe5de] bg-[#f9faf8] flex flex-wrap items-center justify-between gap-2">
+              <div className="px-4 sm:px-6 py-3 border-t border-[#dfe5de] bg-[#f9faf8] flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
                   {(canEditDeleteVerified || detailLog.status !== "VERIFIED") && (
                     <>
@@ -1228,49 +1327,49 @@ export default function KitchenLogsPage() {
 
       {/* Edit Kitchen Log Modal (Admin Pusat & Ahli Gizi — termasuk catatan VERIFIED + Foto Menu) */}
       {editingLog && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
-          <div className="bg-white rounded-2xl border border-[#dfe5de] max-w-4xl w-full max-h-[90vh] flex flex-col overflow-hidden shadow-2xl">
-            <div className="flex items-center justify-between px-6 py-4 border-b border-[#dfe5de]">
-              <div>
-                <h3 className="text-base font-bold text-[#14211b]">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-2 sm:p-4">
+          <div className="bg-white rounded-2xl border border-[#dfe5de] max-w-4xl w-full max-h-[94vh] sm:max-h-[90vh] flex flex-col overflow-hidden shadow-2xl">
+            <div className="flex items-center justify-between px-4 sm:px-6 py-3.5 sm:py-4 border-b border-[#dfe5de] gap-2">
+              <div className="min-w-0">
+                <h3 className="text-sm sm:text-base font-bold text-[#14211b] truncate">
                   Edit Pencatatan Gizi — {editingLog.kitchen.name}
                 </h3>
-                <p className="text-xs text-[#52635b]">
+                <p className="text-[11px] sm:text-xs text-[#52635b]">
                   Perubahan gramasi, foto menu, deskripsi, atau catatan khusus otomatis diperbarui di Handbook Laporan SPPG
                 </p>
               </div>
               <button
                 type="button"
                 onClick={() => setEditingLog(null)}
-                className="p-1.5 rounded-lg hover:bg-[#f1f4ee] cursor-pointer"
+                className="p-2 rounded-lg hover:bg-[#f1f4ee] cursor-pointer shrink-0"
               >
                 <X className="h-5 w-5" />
               </button>
             </div>
 
-            <div className="p-6 overflow-y-auto space-y-5">
+            <div className="p-4 sm:p-6 overflow-y-auto space-y-4 sm:space-y-5">
               {/* Live Recalculated Full Nutrition Strip */}
               {editLiveCalc && (
-                <div className="rounded-xl bg-[#0f291e] text-white p-4 space-y-2.5">
+                <div className="rounded-xl bg-[#0f291e] text-white p-3.5 sm:p-4 space-y-2.5">
                   <div className="flex flex-wrap items-center justify-between gap-3">
-                    <div className="flex flex-wrap gap-5 font-num">
+                    <div className="grid grid-cols-2 sm:flex sm:flex-wrap gap-3 sm:gap-5 font-num w-full sm:w-auto">
                       <div>
                         <div className="text-[10px] font-sans text-emerald-200/80">Energi</div>
-                        <div className="text-lg font-extrabold">{editLiveCalc.perPortion.energi} kkal</div>
+                        <div className="text-base sm:text-lg font-extrabold">{editLiveCalc.perPortion.energi} kkal</div>
                       </div>
                       <div>
                         <div className="text-[10px] font-sans text-emerald-200/80">Protein</div>
-                        <div className="text-lg font-extrabold">{editLiveCalc.perPortion.protein} g</div>
+                        <div className="text-base sm:text-lg font-extrabold">{editLiveCalc.perPortion.protein} g</div>
                       </div>
                       <div>
                         <div className="text-[10px] font-sans text-emerald-200/80">Lemak / KH / Serat</div>
-                        <div className="text-sm font-bold mt-1">
+                        <div className="text-xs sm:text-sm font-bold mt-0.5 sm:mt-1">
                           {editLiveCalc.perPortion.lemak}g / {editLiveCalc.perPortion.karbohidrat}g / {editLiveCalc.perPortion.serat}g
                         </div>
                       </div>
                       <div>
                         <div className="text-[10px] font-sans text-emerald-200/80">Vit A / C / B1-B2-B3</div>
-                        <div className="text-xs font-semibold mt-1 text-emerald-200">
+                        <div className="text-[11px] sm:text-xs font-semibold mt-0.5 sm:mt-1 text-emerald-200">
                           A:{editLiveCalc.perPortion.vitA} • C:{editLiveCalc.perPortion.vitC} • B:{editLiveCalc.perPortion.vitB1 ?? 0}/{editLiveCalc.perPortion.vitB2 ?? 0}/{editLiveCalc.perPortion.vitB3 ?? 0}
                         </div>
                       </div>
@@ -1311,8 +1410,8 @@ export default function KitchenLogsPage() {
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-4 gap-3 text-xs">
-                <div className="sm:col-span-2">
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+                <div className="col-span-2">
                   <label className="block font-semibold text-[#52635b] mb-1">Nama Menu</label>
                   <input
                     type="text"
@@ -1354,10 +1453,10 @@ export default function KitchenLogsPage() {
                       <button
                         type="button"
                         onClick={() => setEditPhotoUrl(null)}
-                        className="absolute top-1.5 right-1.5 rounded-full bg-black/70 text-white p-1 cursor-pointer"
+                        className="absolute top-1.5 right-1.5 rounded-full bg-black/70 text-white p-1.5 cursor-pointer"
                         title="Hapus foto"
                       >
-                        <X className="h-3 w-3" />
+                        <X className="h-3.5 w-3.5" />
                       </button>
                     </div>
                   ) : (
@@ -1410,7 +1509,7 @@ export default function KitchenLogsPage() {
                       value={editFoodSearch}
                       onChange={(e) => setEditFoodSearch(e.target.value)}
                       placeholder="Tambah bahan TKPI/DKBM..."
-                      className="w-full rounded-lg border border-[#dfe5de] bg-[#f9faf8] pl-8 pr-3 py-1.5 text-xs"
+                      className="w-full rounded-lg border border-[#dfe5de] bg-[#f9faf8] pl-8 pr-3 py-2 sm:py-1.5 text-xs"
                     />
                     {editQuickSearchFoods.length > 0 && (
                       <div className="absolute right-0 left-0 top-full mt-1 z-20 rounded-xl border border-[#dfe5de] bg-white shadow-lg max-h-48 overflow-y-auto divide-y divide-[#eef1ec]">
@@ -1432,7 +1531,7 @@ export default function KitchenLogsPage() {
                               ]);
                               setEditFoodSearch("");
                             }}
-                            className="w-full text-left px-3 py-2 text-xs hover:bg-emerald-50 flex justify-between cursor-pointer"
+                            className="w-full text-left px-3 py-2.5 sm:py-2 text-xs hover:bg-emerald-50 flex justify-between cursor-pointer"
                           >
                             <span className="font-medium text-[#14211b] truncate">{f.name}</span>
                             <span className="font-num text-[11px] text-[#52635b] shrink-0 ml-2">
@@ -1446,45 +1545,47 @@ export default function KitchenLogsPage() {
                 </div>
 
                 {editItems.length > 0 ? (
-                  <div className="border border-[#dfe5de] rounded-xl overflow-x-auto">
-                    <table className="w-full text-xs">
-                      <thead className="bg-[#f7f8f5] text-[#52635b]">
-                        <tr>
-                          <th className="py-2 px-3 text-left">Bahan</th>
-                          <th className="py-2 px-2 text-left">Mode Berat</th>
-                          <th className="py-2 px-2 text-right">Gram</th>
-                          <th className="py-2 px-2 text-right">Aksi</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-[#eef1ec]">
-                        {editItems.map((it) => (
-                          <tr key={it.uid}>
-                            <td className="py-2 px-3 font-medium text-[#14211b]">
+                  <>
+                    {/* Mobile Card Rows (< sm) */}
+                    <div className="sm:hidden border border-[#dfe5de] rounded-xl divide-y divide-[#eef1ec]">
+                      {editItems.map((it) => (
+                        <div key={it.uid} className="p-3 space-y-2">
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="text-xs font-semibold text-[#14211b]">
                               {it.food.name}
-                              <span className="ml-1.5 text-[10px] text-[#52635b]">
+                              <span className="ml-1.5 text-[10px] font-normal text-[#52635b]">
                                 (BDD {it.food.bddPct}%)
                               </span>
-                            </td>
-                            <td className="py-2 px-2">
-                              <select
-                                value={it.inputMode}
-                                onChange={(e) =>
-                                  setEditItems((prev) =>
-                                    prev.map((x) =>
-                                      x.uid === it.uid
-                                        ? { ...x, inputMode: e.target.value as WeightInputMode }
-                                        : x
-                                    )
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setEditItems((prev) => prev.filter((x) => x.uid !== it.uid))
+                              }
+                              className="p-1.5 text-rose-600 hover:bg-rose-50 rounded-lg shrink-0 cursor-pointer"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
+                          <div className="grid grid-cols-2 gap-2">
+                            <select
+                              value={it.inputMode}
+                              onChange={(e) =>
+                                setEditItems((prev) =>
+                                  prev.map((x) =>
+                                    x.uid === it.uid
+                                      ? { ...x, inputMode: e.target.value as WeightInputMode }
+                                      : x
                                   )
-                                }
-                                className="rounded-lg border border-[#dfe5de] bg-[#f9faf8] px-2 py-1 text-[11px]"
-                              >
-                                <option value="BERAT_BERSIH">Berat Bersih</option>
-                                <option value="BERAT_KOTOR">Berat Kotor (+BDD)</option>
-                                <option value="BERAT_MATANG">Berat Matang (Fk)</option>
-                              </select>
-                            </td>
-                            <td className="py-2 px-2 text-right">
+                                )
+                              }
+                              className="rounded-lg border border-[#dfe5de] bg-[#f9faf8] px-2.5 py-2 text-xs"
+                            >
+                              <option value="BERAT_BERSIH">Berat Bersih</option>
+                              <option value="BERAT_KOTOR">Berat Kotor (+BDD)</option>
+                              <option value="BERAT_MATANG">Berat Matang (Fk)</option>
+                            </select>
+                            <div className="flex items-center gap-1.5">
                               <input
                                 type="number"
                                 step="0.5"
@@ -1499,25 +1600,89 @@ export default function KitchenLogsPage() {
                                     )
                                   )
                                 }
-                                className="w-20 rounded-lg border border-[#dfe5de] bg-[#f9faf8] px-2 py-1 text-right font-num font-bold"
+                                className="w-full rounded-lg border border-[#dfe5de] bg-[#f9faf8] px-2.5 py-2 text-right font-num font-bold text-xs"
                               />
-                            </td>
-                            <td className="py-2 px-2 text-right">
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  setEditItems((prev) => prev.filter((x) => x.uid !== it.uid))
-                                }
-                                className="p-1 text-rose-600 hover:bg-rose-50 rounded-lg cursor-pointer"
-                              >
-                                <Trash2 className="h-3.5 w-3.5" />
-                              </button>
-                            </td>
+                              <span className="text-xs text-[#52635b] shrink-0">g</span>
+                            </div>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+
+                    {/* Tablet & Desktop Table (>= sm) */}
+                    <div className="hidden sm:block border border-[#dfe5de] rounded-xl overflow-x-auto">
+                      <table className="w-full text-xs">
+                        <thead className="bg-[#f7f8f5] text-[#52635b]">
+                          <tr>
+                            <th className="py-2 px-3 text-left">Bahan</th>
+                            <th className="py-2 px-2 text-left">Mode Berat</th>
+                            <th className="py-2 px-2 text-right">Gram</th>
+                            <th className="py-2 px-2 text-right">Aksi</th>
                           </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
+                        </thead>
+                        <tbody className="divide-y divide-[#eef1ec]">
+                          {editItems.map((it) => (
+                            <tr key={it.uid}>
+                              <td className="py-2 px-3 font-medium text-[#14211b]">
+                                {it.food.name}
+                                <span className="ml-1.5 text-[10px] text-[#52635b]">
+                                  (BDD {it.food.bddPct}%)
+                                </span>
+                              </td>
+                              <td className="py-2 px-2">
+                                <select
+                                  value={it.inputMode}
+                                  onChange={(e) =>
+                                    setEditItems((prev) =>
+                                      prev.map((x) =>
+                                        x.uid === it.uid
+                                          ? { ...x, inputMode: e.target.value as WeightInputMode }
+                                          : x
+                                      )
+                                    )
+                                  }
+                                  className="rounded-lg border border-[#dfe5de] bg-[#f9faf8] px-2 py-1 text-[11px]"
+                                >
+                                  <option value="BERAT_BERSIH">Berat Bersih</option>
+                                  <option value="BERAT_KOTOR">Berat Kotor (+BDD)</option>
+                                  <option value="BERAT_MATANG">Berat Matang (Fk)</option>
+                                </select>
+                              </td>
+                              <td className="py-2 px-2 text-right">
+                                <input
+                                  type="number"
+                                  step="0.5"
+                                  min={0.1}
+                                  value={it.quantity}
+                                  onChange={(e) =>
+                                    setEditItems((prev) =>
+                                      prev.map((x) =>
+                                        x.uid === it.uid
+                                          ? { ...x, quantity: Math.max(0.1, Number(e.target.value) || 0) }
+                                          : x
+                                      )
+                                    )
+                                  }
+                                  className="w-20 rounded-lg border border-[#dfe5de] bg-[#f9faf8] px-2 py-1 text-right font-num font-bold"
+                                />
+                              </td>
+                              <td className="py-2 px-2 text-right">
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setEditItems((prev) => prev.filter((x) => x.uid !== it.uid))
+                                  }
+                                  className="p-1 text-rose-600 hover:bg-rose-50 rounded-lg cursor-pointer"
+                                >
+                                  <Trash2 className="h-3.5 w-3.5" />
+                                </button>
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </>
                 ) : (
                   <div className="rounded-xl border border-dashed border-[#dfe5de] p-4 text-center text-xs text-[#52635b]">
                     Catatan ini tidak memiliki rincian bahan satuan (atau semua bahan dihapus). Anda masih bisa menyimpan perubahan metadata, atau tambahkan bahan TKPI di atas untuk hitung ulang gizi.
@@ -1536,7 +1701,7 @@ export default function KitchenLogsPage() {
               </div>
             </div>
 
-            <div className="px-6 py-3.5 border-t border-[#dfe5de] bg-[#f9faf8] flex justify-end gap-2">
+            <div className="px-4 sm:px-6 py-3 border-t border-[#dfe5de] bg-[#f9faf8] flex justify-end gap-2">
               <button
                 type="button"
                 onClick={() => setEditingLog(null)}

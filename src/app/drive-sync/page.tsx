@@ -957,17 +957,17 @@ export default function DriveSyncPage() {
       )}
 
       {/* Step 1: Google Drive Folder -> Spreadsheet -> Daily Tab Selector */}
-      <div className="bg-white rounded-2xl border border-[#dfe5de] p-5 mb-6 space-y-4">
+      <div className="bg-white rounded-2xl border border-[#dfe5de] p-3.5 sm:p-5 mb-5 sm:mb-6 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2 text-sm font-bold text-[#14211b]">
-            <FolderOpen className="h-4.5 w-4.5 text-emerald-700" />
+          <div className="flex flex-wrap items-center gap-2 text-sm font-bold text-[#14211b]">
+            <FolderOpen className="h-4.5 w-4.5 text-emerald-700 shrink-0" />
             {userRole === "ADMIN_PUSAT" ? (
               <span>Sumber Folder Menu Dapur (Google Drive Terhubung)</span>
             ) : (
-              <span>
-                Menu Dapur Google Drive{" "}
+              <span className="flex flex-wrap items-center gap-1.5">
+                <span>Menu Dapur Google Drive</span>
                 {folders[0]?.matchedKitchen && (
-                  <span className="ml-1.5 rounded-lg bg-emerald-50 border border-emerald-200 px-2.5 py-0.5 text-xs font-semibold text-emerald-900">
+                  <span className="rounded-lg bg-emerald-50 border border-emerald-200 px-2.5 py-0.5 text-xs font-semibold text-emerald-900">
                     {folders[0].matchedKitchen.name} ({folders[0].matchedKitchen.code})
                   </span>
                 )}
@@ -975,13 +975,13 @@ export default function DriveSyncPage() {
             )}
           </div>
           {userRole === "ADMIN_PUSAT" && (
-            <div className="flex items-center gap-2 text-xs">
-              <span className="text-[#52635b]">Root ID:</span>
+            <div className="flex items-center gap-2 text-xs w-full sm:w-auto">
+              <span className="text-[#52635b] shrink-0">Root ID:</span>
               <input
                 type="text"
                 value={rootFolderId}
                 onChange={(e) => setRootFolderId(e.target.value)}
-                className="rounded-lg border border-[#dfe5de] bg-[#f9faf8] px-2.5 py-1 font-num text-[11px] w-60"
+                className="rounded-lg border border-[#dfe5de] bg-[#f9faf8] px-2.5 py-1.5 font-num text-[11px] flex-1 sm:w-60 min-w-0"
               />
             </div>
           )}
@@ -1043,7 +1043,7 @@ export default function DriveSyncPage() {
               disabled={loadingFiles}
               value={selectedSpreadsheetId}
               onChange={(e) => setSelectedSpreadsheetId(e.target.value)}
-              className="w-full rounded-xl border border-[#dfe5de] bg-[#f9faf8] px-3 py-2 text-sm font-semibold"
+              className="w-full rounded-xl border border-[#dfe5de] bg-[#f9faf8] px-3 py-2.5 sm:py-2 text-sm font-semibold"
             >
               {loadingFiles && <option value="">Memuat daftar periode menu...</option>}
               {spreadsheets.map((s) => (
@@ -1070,13 +1070,13 @@ export default function DriveSyncPage() {
                 <RefreshCw className="h-3.5 w-3.5 animate-spin" /> Membaca tab worksheet...
               </div>
             ) : (
-              <div className="flex flex-wrap gap-1.5">
+              <div className="flex flex-wrap gap-1.5 sm:gap-2">
                 {dailyTabs.map((t) => (
                   <button
                     key={t.id}
                     type="button"
                     onClick={() => setSelectedTab(t.title)}
-                    className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-num font-bold transition-colors cursor-pointer ${
+                    className={`inline-flex items-center gap-1.5 rounded-xl sm:rounded-lg border px-3 py-2 sm:py-1.5 text-xs font-num font-bold transition-colors cursor-pointer ${
                       selectedTab === t.title
                         ? "border-emerald-700 bg-emerald-700 text-white"
                         : t.isConfirmed
@@ -1109,27 +1109,27 @@ export default function DriveSyncPage() {
         <div className="mb-5 rounded-2xl bg-emerald-50 border border-emerald-200 p-4 space-y-2.5">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2 text-sm font-bold text-emerald-900">
-              <CheckCircle2 className="h-5 w-5" /> Berhasil Dikonfirmasi Ahli Gizi &amp; Tersimpan ke Laporan SPPG!
+              <CheckCircle2 className="h-5 w-5 shrink-0" /> Berhasil Dikonfirmasi Ahli Gizi &amp; Tersimpan ke Laporan SPPG!
             </div>
             {nextUnconfirmedTab && (
               <button
                 id="btn-next-unconfirmed-day"
                 type="button"
                 onClick={() => setSelectedTab(nextUnconfirmedTab.title)}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-[#0f5132] hover:bg-[#0b3d26] px-3.5 py-1.5 text-xs font-bold text-white cursor-pointer"
+                className="inline-flex items-center gap-1.5 rounded-xl bg-[#0f5132] hover:bg-[#0b3d26] px-3.5 py-2 sm:py-1.5 text-xs font-bold text-white cursor-pointer"
               >
                 Lanjut ke Hari Berikutnya ({nextUnconfirmedTab.title}) →
               </button>
             )}
           </div>
-          <div className="flex flex-wrap gap-3 text-xs font-num text-emerald-900">
+          <div className="flex flex-wrap gap-2.5 text-xs font-num text-emerald-900">
             {successInfo.map((s, i) => (
               <span key={i} className="rounded-lg bg-white border border-emerald-200 px-3 py-1.5">
                 <strong>{s.label}</strong>: {s.energi} kkal • Protein {s.protein}g ({s.compliance})
               </span>
             ))}
           </div>
-          <div className="pt-1 flex gap-3 text-xs font-semibold">
+          <div className="pt-1 flex flex-wrap gap-3 text-xs font-semibold">
             <Link href="/kitchen-logs" className="text-emerald-800 underline">
               Lihat di Pencatatan Dapur →
             </Link>
@@ -1141,19 +1141,19 @@ export default function DriveSyncPage() {
       )}
 
       {loadingParse && (
-        <div className="bg-white rounded-2xl border border-[#dfe5de] p-12 text-center text-sm text-[#52635b] flex items-center justify-center gap-2.5">
-          <RefreshCw className="h-5 w-5 animate-spin text-emerald-700" />
-          Membaca gramasi bahan &amp; porsi dari Google Sheets lalu menghitung nilai gizi TKPI/DKBM...
+        <div className="bg-white rounded-2xl border border-[#dfe5de] p-8 sm:p-12 text-center text-sm text-[#52635b] flex flex-col sm:flex-row items-center justify-center gap-2.5">
+          <RefreshCw className="h-5 w-5 animate-spin text-emerald-700 shrink-0" />
+          <span>Membaca gramasi bahan &amp; porsi dari Google Sheets lalu menghitung nilai gizi TKPI/DKBM...</span>
         </div>
       )}
 
       {/* Dual/Triple-Portion Nutrition Preview + AG Review Table */}
       {!loadingParse && parsed && (
-        <div className="space-y-6">
+        <div className="space-y-5 sm:space-y-6">
           {/* Portion Summary Cards: PB, PK (or PK SD), and optional 3rd card PK Khusus Balita/B3 */}
-          <div className={`grid grid-cols-1 ${hasBalitaSplit ? "xl:grid-cols-3" : "lg:grid-cols-2"} gap-5`}>
+          <div className={`grid grid-cols-1 ${hasBalitaSplit ? "xl:grid-cols-3" : "lg:grid-cols-2"} gap-4 sm:gap-5`}>
             {/* Porsi Besar */}
-            <div className="bg-white rounded-2xl border border-[#dfe5de] p-5 space-y-3.5">
+            <div className="bg-white rounded-2xl border border-[#dfe5de] p-4 sm:p-5 space-y-3.5">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <label className="inline-flex items-center gap-2 text-sm font-extrabold text-[#14211b] cursor-pointer">
                   <input
@@ -1169,13 +1169,13 @@ export default function DriveSyncPage() {
                 )}
               </div>
 
-              <div className="grid grid-cols-2 gap-2.5 text-xs">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
                 <div>
                   <label className="block text-[11px] font-semibold text-[#52635b] mb-1">Acuan AKG Porsi Besar</label>
                   <select
                     value={targetBesarId}
                     onChange={(e) => setTargetBesarId(e.target.value)}
-                    className="w-full rounded-lg border border-[#dfe5de] bg-[#f9faf8] px-2.5 py-1.5 text-xs font-semibold"
+                    className="w-full rounded-lg border border-[#dfe5de] bg-[#f9faf8] px-2.5 py-2 sm:py-1.5 text-xs font-semibold"
                   >
                     {targetGroups.map((g) => (
                       <option key={g.id} value={g.id}>{g.name}</option>
@@ -1188,13 +1188,13 @@ export default function DriveSyncPage() {
                     type="number"
                     value={portionsBesar}
                     onChange={(e) => setPortionsBesar(Number(e.target.value) || 0)}
-                    className="w-full rounded-lg border border-[#dfe5de] bg-[#f9faf8] px-2.5 py-1.5 text-xs font-num font-bold"
+                    className="w-full rounded-lg border border-[#dfe5de] bg-[#f9faf8] px-2.5 py-2 sm:py-1.5 text-xs font-num font-bold"
                   />
                 </div>
               </div>
 
-              <div className="rounded-xl bg-[#0f291e] text-white p-4 space-y-3 font-num">
-                <div className="grid grid-cols-3 sm:grid-cols-5 gap-2">
+              <div className="rounded-xl bg-[#0f291e] text-white p-3.5 sm:p-4 space-y-3 font-num">
+                <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5 sm:gap-2">
                   <div>
                     <div className="text-[10px] font-sans text-emerald-200/80">Energi</div>
                     <div className="text-base font-extrabold">{calcBesar.perPortion.energi}</div>
@@ -1217,7 +1217,7 @@ export default function DriveSyncPage() {
                     <div className="text-base font-bold">{calcBesar.perPortion.karbohidrat}g</div>
                     <div className="text-[10px] text-emerald-200/70">per porsi</div>
                   </div>
-                  <div>
+                  <div className="col-span-2 sm:col-span-1">
                     <div className="text-[10px] font-sans text-emerald-200/80">Serat</div>
                     <div className="text-base font-bold">{calcBesar.perPortion.serat}g</div>
                     <div className="text-[10px] text-emerald-200/70">per porsi</div>
@@ -1243,7 +1243,7 @@ export default function DriveSyncPage() {
                 </div>
               )}
 
-              <div className="text-[11px] text-[#52635b] flex justify-between font-num">
+              <div className="text-[11px] text-[#52635b] flex flex-wrap justify-between gap-1 font-num">
                 <span>
                   Sekolah: {parsed.porsiBesar.anakSekolah.toLocaleString("id-ID")} • B3:{" "}
                   {parsed.porsiBesar.b3.toLocaleString("id-ID")}
@@ -1255,7 +1255,7 @@ export default function DriveSyncPage() {
             </div>
 
             {/* Porsi Kecil (Reguler / SD) */}
-            <div className="bg-white rounded-2xl border border-[#dfe5de] p-5 space-y-3.5">
+            <div className="bg-white rounded-2xl border border-[#dfe5de] p-4 sm:p-5 space-y-3.5">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <label className="inline-flex items-center gap-2 text-sm font-extrabold text-[#14211b] cursor-pointer">
                   <input
@@ -1271,13 +1271,13 @@ export default function DriveSyncPage() {
                 )}
               </div>
 
-              <div className="grid grid-cols-2 gap-2.5 text-xs">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
                 <div>
                   <label className="block text-[11px] font-semibold text-[#52635b] mb-1">Acuan AKG Porsi Kecil</label>
                   <select
                     value={targetKecilId}
                     onChange={(e) => setTargetKecilId(e.target.value)}
-                    className="w-full rounded-lg border border-[#dfe5de] bg-[#f9faf8] px-2.5 py-1.5 text-xs font-semibold"
+                    className="w-full rounded-lg border border-[#dfe5de] bg-[#f9faf8] px-2.5 py-2 sm:py-1.5 text-xs font-semibold"
                   >
                     {targetGroups.map((g) => (
                       <option key={g.id} value={g.id}>{g.name}</option>
@@ -1292,13 +1292,13 @@ export default function DriveSyncPage() {
                     type="number"
                     value={portionsKecil}
                     onChange={(e) => setPortionsKecil(Number(e.target.value) || 0)}
-                    className="w-full rounded-lg border border-[#dfe5de] bg-[#f9faf8] px-2.5 py-1.5 text-xs font-num font-bold"
+                    className="w-full rounded-lg border border-[#dfe5de] bg-[#f9faf8] px-2.5 py-2 sm:py-1.5 text-xs font-num font-bold"
                   />
                 </div>
               </div>
 
-              <div className="rounded-xl bg-[#163a2b] text-white p-4 space-y-3 font-num">
-                <div className="grid grid-cols-3 sm:grid-cols-5 gap-2">
+              <div className="rounded-xl bg-[#163a2b] text-white p-3.5 sm:p-4 space-y-3 font-num">
+                <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5 sm:gap-2">
                   <div>
                     <div className="text-[10px] font-sans text-emerald-200/80">Energi</div>
                     <div className="text-base font-extrabold">{calcKecil.perPortion.energi}</div>
@@ -1321,7 +1321,7 @@ export default function DriveSyncPage() {
                     <div className="text-base font-bold">{calcKecil.perPortion.karbohidrat}g</div>
                     <div className="text-[10px] text-emerald-200/70">per porsi</div>
                   </div>
-                  <div>
+                  <div className="col-span-2 sm:col-span-1">
                     <div className="text-[10px] font-sans text-emerald-200/80">Serat</div>
                     <div className="text-base font-bold">{calcKecil.perPortion.serat}g</div>
                     <div className="text-[10px] text-emerald-200/70">per porsi</div>
@@ -1347,7 +1347,7 @@ export default function DriveSyncPage() {
                 </div>
               )}
 
-              <div className="text-[11px] text-[#52635b] flex justify-between font-num">
+              <div className="text-[11px] text-[#52635b] flex flex-wrap justify-between gap-1 font-num">
                 <span>
                   Sekolah: {parsed.porsiKecil.anakSekolah.toLocaleString("id-ID")} • B3:{" "}
                   {parsed.porsiKecil.b3.toLocaleString("id-ID")}
@@ -1360,7 +1360,7 @@ export default function DriveSyncPage() {
 
             {/* 3rd Card: Porsi Kecil Khusus Balita / B3 (auto-appears when >=1 row tagged KHUSUS_BALITA) */}
             {hasBalitaSplit && calcBalita && (
-              <div className="bg-white rounded-2xl border-2 border-sky-300 p-5 space-y-3.5">
+              <div className="bg-white rounded-2xl border-2 border-sky-300 p-4 sm:p-5 space-y-3.5">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <label className="inline-flex items-center gap-2 text-sm font-extrabold text-sky-950 cursor-pointer">
                     <input
@@ -1377,10 +1377,10 @@ export default function DriveSyncPage() {
                   )}
                 </div>
 
-                <div className="grid grid-cols-2 gap-2.5 text-xs">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
                   <div>
                     <label className="block text-[11px] font-semibold text-[#52635b] mb-1">Kelompok</label>
-                    <div className="rounded-lg border border-sky-200 bg-sky-50 px-2.5 py-1.5 text-xs font-bold text-sky-900">
+                    <div className="rounded-lg border border-sky-200 bg-sky-50 px-2.5 py-2 sm:py-1.5 text-xs font-bold text-sky-900">
                       Menu Terpisah Balita / B3
                     </div>
                   </div>
@@ -1391,13 +1391,13 @@ export default function DriveSyncPage() {
                       min={1}
                       value={portionsBalita}
                       onChange={(e) => setPortionsBalita(Number(e.target.value) || 0)}
-                      className="w-full rounded-lg border border-sky-300 bg-[#f9faf8] px-2.5 py-1.5 text-xs font-num font-bold"
+                      className="w-full rounded-lg border border-sky-300 bg-[#f9faf8] px-2.5 py-2 sm:py-1.5 text-xs font-num font-bold"
                     />
                   </div>
                 </div>
 
-                <div className="rounded-xl bg-[#0c3547] text-white p-4 space-y-3 font-num">
-                  <div className="grid grid-cols-3 sm:grid-cols-5 gap-2">
+                <div className="rounded-xl bg-[#0c3547] text-white p-3.5 sm:p-4 space-y-3 font-num">
+                  <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5 sm:gap-2">
                     <div>
                       <div className="text-[10px] font-sans text-sky-200/80">Energi</div>
                       <div className="text-base font-extrabold">{calcBalita.perPortion.energi}</div>
@@ -1418,7 +1418,7 @@ export default function DriveSyncPage() {
                       <div className="text-base font-bold">{calcBalita.perPortion.karbohidrat}g</div>
                       <div className="text-[10px] text-sky-200/70">per porsi</div>
                     </div>
-                    <div>
+                    <div className="col-span-2 sm:col-span-1">
                       <div className="text-[10px] font-sans text-sky-200/80">Serat</div>
                       <div className="text-base font-bold">{calcBalita.perPortion.serat}g</div>
                       <div className="text-[10px] text-sky-200/70">per porsi</div>
@@ -1439,14 +1439,14 @@ export default function DriveSyncPage() {
             )}
           </div>
 
-          {/* AG Review & Ingredient Mapping Table */}
+          {/* AG Review & Ingredient Mapping Table (Desktop) + Card Editor (HP & iPad Portrait) */}
           <div className="bg-white rounded-2xl border border-[#dfe5de] overflow-hidden">
-            <div className="px-5 py-4 border-b border-[#dfe5de] space-y-3">
+            <div className="px-4 sm:px-5 py-4 border-b border-[#dfe5de] space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <h2 className="text-sm font-bold text-[#14211b] flex items-center gap-2">
-                    <FileSpreadsheet className="h-4 w-4 text-emerald-700" />
-                    Tinjauan Bahan dari Tab &ldquo;{parsed.sheetName}&rdquo; ({rows.length} bahan terdeteksi)
+                    <FileSpreadsheet className="h-4 w-4 text-emerald-700 shrink-0" />
+                    <span>Tinjauan Bahan dari Tab &ldquo;{parsed.sheetName}&rdquo; ({rows.length} bahan terdeteksi)</span>
                   </h2>
                   <p className="text-xs text-[#52635b] mt-0.5">
                     Periksa padanan TKPI 2017/2019, peruntukan (Reguler / Khusus SD / Khusus Balita / Khusus Alergi), mode BDD, dan gramasi.
@@ -1460,14 +1460,14 @@ export default function DriveSyncPage() {
               </div>
 
               {/* Controls Bar: Seasoning Toggle + Allergy / Balita Info */}
-              <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-[#f7f8f5] border border-[#e3eae3] px-3.5 py-2.5 text-xs">
-                <label className="inline-flex items-center gap-2 font-semibold text-[#14211b] cursor-pointer">
+              <div className="flex flex-wrap items-center justify-between gap-2.5 sm:gap-3 rounded-xl bg-[#f7f8f5] border border-[#e3eae3] px-3.5 py-2.5 text-xs">
+                <label className="inline-flex items-start sm:items-center gap-2 font-semibold text-[#14211b] cursor-pointer">
                   <input
                     id="checkbox-include-seasonings"
                     type="checkbox"
                     checked={includeOptionalSeasonings}
                     onChange={(e) => setIncludeOptionalSeasonings(e.target.checked)}
-                    className="h-4 w-4 accent-emerald-800"
+                    className="h-4 w-4 accent-emerald-800 mt-0.5 sm:mt-0 shrink-0"
                   />
                   <span>
                     Hitung Bumbu Pelengkap ke Nilai Gizi{" "}
@@ -1482,8 +1482,8 @@ export default function DriveSyncPage() {
               </div>
 
               {allergyRows.length > 0 && (
-                <div className="rounded-xl bg-amber-50 border border-amber-200 px-3.5 py-2 text-xs text-amber-900 flex items-center gap-2">
-                  <AlertTriangle className="h-4 w-4 shrink-0 text-amber-700" />
+                <div className="rounded-xl bg-amber-50 border border-amber-200 px-3.5 py-2 text-xs text-amber-900 flex items-start sm:items-center gap-2">
+                  <AlertTriangle className="h-4 w-4 shrink-0 text-amber-700 mt-0.5 sm:mt-0" />
                   <span>
                     <strong>{allergyRows.length} bahan ditandai Khusus Alergi</strong> ({allergyRows.map((a) => a.bahanRaw).join(", ")}) — tidak dicampur ke gizi menu reguler dan otomatis dicatat di <strong>Catatan Khusus Handbook PDF</strong>.
                   </span>
@@ -1491,7 +1491,183 @@ export default function DriveSyncPage() {
               )}
             </div>
 
-            <div className="overflow-x-auto">
+            {/* Mobile & iPad Portrait Card Editor (tanpa geser tabel horizontal) */}
+            <div className="lg:hidden divide-y divide-[#eef1ec]">
+              {rows.map((r) => {
+                const excludedSeasoning = r.isSeasoning && !r.isMandatorySeasoning && !includeOptionalSeasonings;
+                const isAlergi = r.allocationTag === "KHUSUS_ALERGI";
+                const dimmed = excludedSeasoning || isAlergi;
+                return (
+                  <div
+                    key={r.uid}
+                    className={`p-3.5 sm:p-4 space-y-3 ${
+                      isAlergi
+                        ? "bg-amber-50/50"
+                        : r.allocationTag === "KHUSUS_BALITA"
+                        ? "bg-sky-50/50"
+                        : excludedSeasoning
+                        ? "bg-slate-50/80 opacity-70"
+                        : !r.matchedFoodId
+                        ? "bg-amber-50/40"
+                        : "bg-white"
+                    }`}
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="text-sm font-bold text-[#14211b]">{r.bahanRaw}</span>
+                          {r.isMandatorySeasoning && (
+                            <span className="rounded bg-emerald-100 text-emerald-900 px-1.5 py-0.5 text-[10px] font-bold uppercase">
+                              Wajib Dihitung
+                            </span>
+                          )}
+                          {r.isSeasoning && !r.isMandatorySeasoning && (
+                            <span className="rounded bg-slate-200 text-slate-700 px-1.5 py-0.5 text-[10px] font-bold uppercase">
+                              {includeOptionalSeasonings ? "Bumbu (Dihitung)" : "Bumbu (Diabaikan)"}
+                            </span>
+                          )}
+                        </div>
+                        <div className="text-[11px] text-[#52635b] mt-0.5">
+                          {r.menuGroup} • Safety stock:{" "}
+                          <span className="font-num font-semibold text-[#14211b]">
+                            {r.besarSafety || r.besarPrediksi} / {r.kecilSafety || r.kecilPrediksi} {r.satuanRaw}
+                          </span>
+                        </div>
+                        {r.agNote && (
+                          <div className="mt-1 text-[11px] text-amber-800 flex items-start gap-1">
+                            <Info className="h-3.5 w-3.5 shrink-0 mt-0.5" /> <span>{r.agNote}</span>
+                          </div>
+                        )}
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setRows((prev) => prev.filter((x) => x.uid !== r.uid))}
+                        className="p-2 text-rose-600 hover:bg-rose-50 rounded-lg border border-rose-200/70 shrink-0 cursor-pointer"
+                        aria-label="Hapus baris"
+                      >
+                        <Trash2 className="h-4 w-4" />
+                      </button>
+                    </div>
+
+                    <div>
+                      <label className="block text-[11px] font-semibold text-[#52635b] mb-1">
+                        Padanan TKPI / DKBM / ING
+                      </label>
+                      <select
+                        disabled={dimmed}
+                        value={r.matchedFoodId || ""}
+                        onChange={(e) => {
+                          const f = foodMap.get(e.target.value);
+                          updateRow(r.uid, {
+                            matchedFoodId: e.target.value || null,
+                            matchedFoodName: f?.name || null,
+                            matchedFoodSource: f?.source || null,
+                            suggestedInputMode: f && f.bddPct < 100 ? "BERAT_KOTOR" : "BERAT_BERSIH",
+                          });
+                        }}
+                        className={`w-full rounded-xl border px-3 py-2 text-xs ${
+                          !r.matchedFoodId && !dimmed
+                            ? "border-amber-400 bg-white font-semibold"
+                            : "border-[#dfe5de] bg-[#f9faf8]"
+                        }`}
+                      >
+                        <option value="">-- Pilih bahan TKPI/DKBM --</option>
+                        {foods.map((f) => (
+                          <option key={f.id} value={f.id}>
+                            {f.name} ({f.source === "TKPI" && f.sourceYear ? `TKPI ${f.sourceYear}` : f.source}, BDD {f.bddPct}%)
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-2.5">
+                      <div>
+                        <label className="block text-[11px] font-semibold text-[#52635b] mb-1">Peruntukan</label>
+                        <select
+                          value={r.allocationTag}
+                          onChange={(e) => handleAllocationTagChange(r, e.target.value as AllocationTag)}
+                          className={`w-full rounded-xl border px-2.5 py-2 text-xs font-semibold ${
+                            r.allocationTag === "KHUSUS_BALITA"
+                              ? "border-sky-400 bg-sky-50 text-sky-900"
+                              : r.allocationTag === "KHUSUS_SD"
+                              ? "border-emerald-400 bg-emerald-50 text-emerald-900"
+                              : r.allocationTag === "KHUSUS_ALERGI"
+                              ? "border-amber-400 bg-amber-100 text-amber-900"
+                              : "border-[#dfe5de] bg-white text-[#14211b]"
+                          }`}
+                        >
+                          <option value="REGULER">Reguler (Semua)</option>
+                          <option value="KHUSUS_SD">Khusus SD (PK)</option>
+                          <option value="KHUSUS_BALITA">Khusus Balita / B3</option>
+                          <option value="KHUSUS_ALERGI">Khusus Alergi</option>
+                        </select>
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-semibold text-[#52635b] mb-1">Mode Berat</label>
+                        <select
+                          disabled={dimmed}
+                          value={r.suggestedInputMode}
+                          onChange={(e) =>
+                            updateRow(r.uid, { suggestedInputMode: e.target.value as WeightInputMode })
+                          }
+                          className="w-full rounded-xl border border-[#dfe5de] bg-white px-2.5 py-2 text-xs"
+                        >
+                          <option value="BERAT_KOTOR">Kotor (+BDD)</option>
+                          <option value="BERAT_BERSIH">Bersih</option>
+                          <option value="BERAT_MATANG">Matang (Fk)</option>
+                        </select>
+                      </div>
+                    </div>
+
+                    <div className={`grid ${hasBalitaSplit ? "grid-cols-3" : "grid-cols-2"} gap-2.5`}>
+                      <div>
+                        <label className="block text-[11px] font-semibold text-[#52635b] mb-1">Gram PB (g)</label>
+                        <input
+                          type="number"
+                          disabled={dimmed || r.allocationTag !== "REGULER"}
+                          min={0}
+                          step={0.5}
+                          value={r.gramsBesar}
+                          onChange={(e) => updateRow(r.uid, { gramsBesar: Number(e.target.value) || 0 })}
+                          className="w-full rounded-xl border border-[#dfe5de] bg-white disabled:bg-slate-100 px-3 py-2 text-right font-num font-bold text-xs"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-semibold text-[#52635b] mb-1">
+                          {hasBalitaSplit ? "Gram SD (g)" : "Gram PK (g)"}
+                        </label>
+                        <input
+                          type="number"
+                          disabled={dimmed || r.allocationTag === "KHUSUS_BALITA"}
+                          min={0}
+                          step={0.5}
+                          value={r.gramsKecil}
+                          onChange={(e) => updateRow(r.uid, { gramsKecil: Number(e.target.value) || 0 })}
+                          className="w-full rounded-xl border border-[#dfe5de] bg-white disabled:bg-slate-100 px-3 py-2 text-right font-num font-bold text-xs"
+                        />
+                      </div>
+                      {hasBalitaSplit && (
+                        <div>
+                          <label className="block text-[11px] font-semibold text-sky-900 mb-1">Gram Balita (g)</label>
+                          <input
+                            type="number"
+                            disabled={dimmed || r.allocationTag === "KHUSUS_SD"}
+                            min={0}
+                            step={0.5}
+                            value={r.gramsBalita}
+                            onChange={(e) => updateRow(r.uid, { gramsBalita: Number(e.target.value) || 0 })}
+                            className="w-full rounded-xl border border-sky-300 bg-white disabled:bg-slate-100 px-3 py-2 text-right font-num font-bold text-xs text-sky-950"
+                          />
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+
+            {/* Desktop Table View */}
+            <div className="hidden lg:block overflow-x-auto">
               <table className="w-full text-xs">
                 <thead className="bg-[#f7f8f5] border-b border-[#dfe5de] text-left text-[11px] font-semibold text-[#52635b]">
                   <tr>
@@ -1660,16 +1836,17 @@ export default function DriveSyncPage() {
             </div>
 
             {parsed.skippedRows.length > 0 && (
-              <div className="px-5 py-3 bg-[#f9faf8] border-t border-[#eef1ec] text-[11px] text-[#52635b]">
+              <div className="px-4 sm:px-5 py-3 bg-[#f9faf8] border-t border-[#eef1ec] text-[11px] text-[#52635b]">
                 <strong>{parsed.skippedRows.length} baris dilewati otomatis</strong> (kemasan/plastik/non-pangan atau gramasi 0).
               </div>
             )}
           </div>
 
           {/* AG Confirmation Submit Card (with Photo Upload, Menu Description & Allergy Notes for Handbook PDF) */}
-          <div className="bg-white rounded-2xl border-2 border-emerald-700/30 p-5 space-y-4">
+          <div className="bg-white rounded-2xl border-2 border-emerald-700/30 p-4 sm:p-5 space-y-4">
             <div className="flex items-center gap-2 text-sm font-extrabold text-emerald-900">
-              <ShieldCheck className="h-5 w-5" /> Konfirmasi Ahli Gizi (AG), Foto Menu &amp; Simpan ke Handbook Laporan SPPG
+              <ShieldCheck className="h-5 w-5 shrink-0" />
+              <span>Konfirmasi Ahli Gizi (AG), Foto Menu &amp; Simpan ke Handbook Laporan SPPG</span>
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
