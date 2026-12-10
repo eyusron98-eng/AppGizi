@@ -50,30 +50,13 @@ Agar server Vercel dapat membaca langsung folder Google Drive Menu Anda (`1PUmMn
 | `GOOGLE_SERVICE_ACCOUNT_EMAIL` | Nilai `client_email` dari file JSON (Langkah 2) |
 | `GOOGLE_SERVICE_ACCOUNT_PRIVATE_KEY` | Nilai `private_key` dari file JSON (Langkah 2) |
 
-4. Klik **Deploy** → tunggu ~1–2 menit sampai selesai. Anda langsung mendapatkan link publik seperti `https://app-gizi-xxx.vercel.app`!
+4. Klik **Deploy** → tunggu ~1–2 menit.
+   - Berkat konfigurasi otomatis di `vercel.json`, saat proses build Vercel berjalan, sistem **otomatis membuat seluruh tabel PostgreSQL di Neon (`prisma db push`) dan mengisi data awal (`db:seed`)** — Anda **tidak perlu menjalankan perintah terminal apa pun di laptop!**
+   - Begitu status berubah menjadi **Ready**, Anda langsung mendapatkan URL publik seperti `https://app-gizi-xxx.vercel.app`!
 
 ---
 
-## Langkah 4 — Inisialisasi Tabel & Seed 4 SPPG Asli ke Database Neon (1 Menit)
-Cukup jalankan **1 kali saja** dari terminal di laptop/komputer Anda (atau GitHub Codespaces) menggunakan `DATABASE_URL` Neon Anda:
-
-```bash
-git clone https://github.com/eyusron98-eng/AppGizi.git
-cd AppGizi
-npm install
-DATABASE_URL="PASTE_CONNECTION_STRING_NEON_DISINI" npm run db:push
-DATABASE_URL="PASTE_CONNECTION_STRING_NEON_DISINI" npm run db:seed
-```
-
-Perintah di atas otomatis membuat seluruh tabel dan mengisi:
-- 4 SPPG & Dapur asli (`Cipaku 2`, `Cipeujeuh 2`, `Mekarsari`, `Sukamukti`)
-- 85+ Bahan Pangan TKPI/DKBM/ING + Satuan URT
-- 8 Kelompok Sasaran AKG Permenkes No. 28/2019
-- Akun RBAC (Admin Pusat, Kepala SPPG, Ahli Gizi per SPPG, Operator Dapur, Auditor)
-
----
-
-## Langkah 5 — Login & Mulai Pakai
+## Langkah 4 — Login & Mulai Pakai
 1. Buka URL Vercel Anda (`https://...vercel.app`).
-2. Login dengan `admin@appgizi.id` (kata sandi awal: `password123`) atau akun Ahli Gizi masing-masing SPPG.
+2. Login dengan `admin@appgizi.id` (kata sandi awal: `password123`) atau akun Ahli Gizi masing-masing SPPG (`ag.cipaku@appgizi.id`, `ag.cipeujeuh@appgizi.id`, `ag.mekarsari@appgizi.id`, `ag.sukamukti@appgizi.id`).
 3. Buka menu **Menu Drive & Konfirmasi AG** → pilih folder dapur → pilih spreadsheet periode → konfirmasi gizi setiap harinya!

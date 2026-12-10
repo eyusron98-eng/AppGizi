@@ -719,7 +719,7 @@ async function main() {
   for (const s of sppgData) {
     const saved = await prisma.sppg.upsert({
       where: { code: s.code },
-      update: s,
+      update: {},
       create: s,
     });
     sppgMap.set(saved.code, saved);
@@ -737,7 +737,7 @@ async function main() {
     const sppg = sppgMap.get(k.sppgCode)!;
     const saved = await prisma.kitchen.upsert({
       where: { code: k.code },
-      update: { name: k.name, address: k.address, picName: k.picName, dailyCapacity: k.dailyCapacity, sppgId: sppg.id },
+      update: {},
       create: { code: k.code, name: k.name, address: k.address, picName: k.picName, dailyCapacity: k.dailyCapacity, sppgId: sppg.id },
     });
     kitchenMap.set(saved.code, saved);
@@ -766,12 +766,7 @@ async function main() {
   for (const u of demoUsers) {
     await prisma.user.upsert({
       where: { email: u.email },
-      update: {
-        name: u.name,
-        role: u.role,
-        sppgId: u.sppgCode ? sppgMap.get(u.sppgCode)!.id : null,
-        kitchenId: u.kitchenCode ? kitchenMap.get(u.kitchenCode)!.id : null,
-      },
+      update: {},
       create: {
         email: u.email,
         name: u.name,
