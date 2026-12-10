@@ -18,7 +18,6 @@ import {
   calculateMenuNutrition,
   type CalculationIngredientInput,
   type FoodNutrientSource,
-  type MealTime,
   type TargetGroupRef,
   type WeightInputMode,
 } from "@/lib/nutrition-engine";
@@ -26,7 +25,6 @@ import {
   COMPONENT_TYPE_LABELS,
   COOKING_METHOD_LABELS,
   DEFAULT_OIL_ABSORPTION,
-  MEAL_TIME_LABELS,
   WEIGHT_MODE_LABELS,
 } from "@/lib/constants";
 
@@ -82,7 +80,7 @@ export default function CalculatorPage() {
   const [foodQuery, setFoodQuery] = useState("");
 
   // Builder state
-  const [recipeName, setRecipeName] = useState("Menu Makan Siang Baru");
+  const [recipeName, setRecipeName] = useState("Menu MBG Harian Baru");
   const [componentType, setComponentType] = useState("MENU_LENGKAP");
   const [cookingMethod, setCookingMethod] = useState("TUMIS");
   const [oilAbsorptionPct, setOilAbsorptionPct] = useState(3);
@@ -91,9 +89,8 @@ export default function CalculatorPage() {
   const [description, setDescription] = useState("");
   const [items, setItems] = useState<DraftIngredient[]>([]);
 
-  // Benchmark selector
+  // Benchmark selector (1× makan MBG sesuai Juknis BGN)
   const [targetGroupId, setTargetGroupId] = useState("");
-  const [mealTime, setMealTime] = useState<MealTime>("MAKAN_SIANG");
   const [showFormula, setShowFormula] = useState(true);
   const [saving, setSaving] = useState(false);
   const [toast, setToast] = useState<{ type: "ok" | "err"; text: string } | null>(null);
@@ -192,9 +189,8 @@ export default function CalculatorPage() {
       portionMultiplier,
       recipeOilAbsorptionPct: oilAbsorptionPct,
       targetGroup: selectedTarget,
-      mealTime,
     });
-  }, [items, yieldPortions, portionMultiplier, oilAbsorptionPct, selectedTarget, mealTime, componentType]);
+  }, [items, yieldPortions, portionMultiplier, oilAbsorptionPct, selectedTarget, componentType]);
 
   function addIngredient(food: FoodWithUrt) {
     setItems((prev) => [
@@ -571,39 +567,22 @@ export default function CalculatorPage() {
                 {cmp && <ComplianceBadge status={cmp.complianceStatus} />}
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                <div>
-                  <label className="block text-[11px] font-semibold text-[#52635b] mb-1">
-                    Kelompok Sasaran MBG
-                  </label>
-                  <select
-                    id="select-calc-target"
-                    value={targetGroupId}
-                    onChange={(e) => setTargetGroupId(e.target.value)}
-                    className="w-full rounded-xl border border-[#dfe5de] bg-[#f9faf8] px-2.5 py-2 text-xs font-semibold"
-                  >
-                    {targetGroups.map((g) => (
-                      <option key={g.id} value={g.id}>
-                        {g.name} ({g.ageRange})
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <div>
-                  <label className="block text-[11px] font-semibold text-[#52635b] mb-1">
-                    Waktu Makan (Alokasi AKG)
-                  </label>
-                  <select
-                    id="select-calc-mealtime"
-                    value={mealTime}
-                    onChange={(e) => setMealTime(e.target.value as MealTime)}
-                    className="w-full rounded-xl border border-[#dfe5de] bg-[#f9faf8] px-2.5 py-2 text-xs font-semibold"
-                  >
-                    {Object.entries(MEAL_TIME_LABELS).map(([k, v]) => (
-                      <option key={k} value={k}>{v}</option>
-                    ))}
-                  </select>
-                </div>
+              <div>
+                <label className="block text-[11px] font-semibold text-[#52635b] mb-1">
+                  Kelompok Sasaran MBG (Standar Juknis BGN • 1× Makan/Hari)
+                </label>
+                <select
+                  id="select-calc-target"
+                  value={targetGroupId}
+                  onChange={(e) => setTargetGroupId(e.target.value)}
+                  className="w-full rounded-xl border border-[#dfe5de] bg-[#f9faf8] px-2.5 py-2 text-xs font-semibold"
+                >
+                  {targetGroups.map((g) => (
+                    <option key={g.id} value={g.id}>
+                      {g.name} ({g.ageRange})
+                    </option>
+                  ))}
+                </select>
               </div>
             </div>
 
@@ -619,13 +598,13 @@ export default function CalculatorPage() {
               {cmp && (
                 <div className="text-right">
                   <div className="text-xs text-emerald-200/80">
-                    Target ({cmp.mealPctAllocation}% AKG)
+                    Juknis BGN ({cmp.bgnMinPct}–{cmp.bgnMaxPct}% AKG)
                   </div>
                   <div className="text-lg font-bold font-num text-emerald-300">
-                    {cmp.percentages.energi}%
+                    {cmp.dailyPercentages.energi}% AKG harian
                   </div>
                   <div className="text-[11px] text-emerald-200/70 font-num">
-                    Target: {cmp.targets.energi} kkal
+                    Standar: {cmp.minTargets.energi}–{cmp.maxTargets.energi} kkal
                   </div>
                 </div>
               )}

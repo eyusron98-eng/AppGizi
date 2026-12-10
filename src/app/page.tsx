@@ -263,7 +263,7 @@ export default function DashboardPage() {
             <div>
               <h2 className="text-base font-bold text-[#14211b]">Tren Harian Pencapaian % Target AKG</h2>
               <p className="text-xs text-[#52635b]">
-                Perbandingan rata-rata realisasi Energi &amp; Protein harian terhadap garis target 100% waktu makan MBG
+                Perbandingan rata-rata realisasi Energi &amp; Protein harian terhadap standar Juknis BGN (1× makan MBG/hari)
               </p>
             </div>
           </div>

@@ -31,26 +31,31 @@ interface SeedFood {
   urts: { unitName: string; gramsPerUnit: number }[];
 }
 
+// Standar Gizi 1x Makan MBG sesuai Juknis BGN & Pedoman Standar Gizi MBG Kemenkes (Permenkes 28/2019):
+// - Porsi Kecil (Balita, PAUD/TK/RA, SD Kelas 1–3): 20–25% AKG harian
+// - Porsi Besar (SD Kelas 4–6, SMP, SMA, Ibu Hamil, Ibu Menyusui): 30–35% AKG harian
 const TARGET_GROUPS = [
   {
     code: "BALITA",
-    name: "Balita (1–3 Tahun)",
+    name: "Balita (1–3 Tahun • Porsi Kecil)",
     ageRange: "1–3 tahun",
     portionScale: 0.65,
     sortOrder: 1,
     akgEnergi: 1350, akgProtein: 20, akgLemak: 45, akgKarbo: 215, akgSerat: 19,
     akgKalsium: 650, akgBesi: 7, akgNatrium: 800, akgZinc: 3, akgVitA: 400, akgVitC: 40,
-    morningPct: 25, lunchPct: 30, snackPct: 15,
+    bgnMinPct: 20, bgnMaxPct: 25,
+    morningPct: 20, lunchPct: 22.5, snackPct: 15,
   },
   {
     code: "PAUD_TK",
-    name: "PAUD / TK / RA",
+    name: "PAUD / TK / RA (Porsi Kecil)",
     ageRange: "4–6 tahun",
     portionScale: 0.72,
     sortOrder: 2,
     akgEnergi: 1400, akgProtein: 25, akgLemak: 50, akgKarbo: 220, akgSerat: 20,
     akgKalsium: 1000, akgBesi: 10, akgNatrium: 900, akgZinc: 5, akgVitA: 450, akgVitC: 45,
-    morningPct: 25, lunchPct: 30, snackPct: 15,
+    bgnMinPct: 20, bgnMaxPct: 25,
+    morningPct: 20, lunchPct: 22.5, snackPct: 15,
   },
   {
     code: "SD_1_3",
@@ -60,17 +65,19 @@ const TARGET_GROUPS = [
     sortOrder: 3,
     akgEnergi: 1650, akgProtein: 40, akgLemak: 55, akgKarbo: 250, akgSerat: 23,
     akgKalsium: 1000, akgBesi: 10, akgNatrium: 1000, akgZinc: 5, akgVitA: 500, akgVitC: 45,
-    morningPct: 25, lunchPct: 33, snackPct: 15,
+    bgnMinPct: 20, bgnMaxPct: 25,
+    morningPct: 20, lunchPct: 22.5, snackPct: 15,
   },
   {
     code: "SD_4_6",
-    name: "SD / MI Kelas 4–6",
+    name: "SD / MI Kelas 4–6 (Porsi Besar)",
     ageRange: "10–12 tahun",
     portionScale: 0.92,
     sortOrder: 4,
-    akgEnergi: 1950, akgProtein: 53, akgLemak: 60, akgKarbo: 290, akgSerat: 28,
+    akgEnergi: 1950, akgProtein: 53, akgLemak: 65, akgKarbo: 290, akgSerat: 28,
     akgKalsium: 1200, akgBesi: 8, akgNatrium: 1300, akgZinc: 8, akgVitA: 600, akgVitC: 50,
-    morningPct: 25, lunchPct: 35, snackPct: 15,
+    bgnMinPct: 30, bgnMaxPct: 35,
+    morningPct: 25, lunchPct: 32.5, snackPct: 15,
   },
   {
     code: "SMP",
@@ -80,7 +87,8 @@ const TARGET_GROUPS = [
     sortOrder: 5,
     akgEnergi: 2225, akgProtein: 68, akgLemak: 75, akgKarbo: 325, akgSerat: 31,
     akgKalsium: 1200, akgBesi: 13, akgNatrium: 1500, akgZinc: 10, akgVitA: 600, akgVitC: 70,
-    morningPct: 25, lunchPct: 35, snackPct: 15,
+    bgnMinPct: 30, bgnMaxPct: 35,
+    morningPct: 25, lunchPct: 32.5, snackPct: 15,
   },
   {
     code: "SMA",
@@ -90,27 +98,30 @@ const TARGET_GROUPS = [
     sortOrder: 6,
     akgEnergi: 2375, akgProtein: 70, akgLemak: 78, akgKarbo: 350, akgSerat: 33,
     akgKalsium: 1200, akgBesi: 13, akgNatrium: 1600, akgZinc: 10, akgVitA: 650, akgVitC: 83,
-    morningPct: 25, lunchPct: 35, snackPct: 15,
+    bgnMinPct: 30, bgnMaxPct: 35,
+    morningPct: 25, lunchPct: 32.5, snackPct: 15,
   },
   {
     code: "BUMIL",
-    name: "Ibu Hamil (Trimester 2–3)",
+    name: "Ibu Hamil (Trimester 2–3 • Porsi Besar)",
     ageRange: "Dewasa +300 kkal",
     portionScale: 1.12,
     sortOrder: 7,
-    akgEnergi: 2550, akgProtein: 76, akgLemak: 67, akgKarbo: 400, akgSerat: 36,
+    akgEnergi: 2460, akgProtein: 76.5, akgLemak: 62.3, akgKarbo: 385, akgSerat: 36,
     akgKalsium: 1200, akgBesi: 27, akgNatrium: 1500, akgZinc: 12, akgVitA: 900, akgVitC: 85,
-    morningPct: 25, lunchPct: 35, snackPct: 15,
+    bgnMinPct: 30, bgnMaxPct: 35,
+    morningPct: 25, lunchPct: 32.5, snackPct: 15,
   },
   {
     code: "BUSUI",
-    name: "Ibu Menyusui (0–6 Bulan)",
+    name: "Ibu Menyusui (0–6 Bulan • Porsi Besar)",
     ageRange: "Dewasa +330 kkal",
     portionScale: 1.15,
     sortOrder: 8,
-    akgEnergi: 2580, akgProtein: 80, akgLemak: 67, akgKarbo: 405, akgSerat: 37,
+    akgEnergi: 2565, akgProtein: 77.5, akgLemak: 62.3, akgKarbo: 395, akgSerat: 37,
     akgKalsium: 1200, akgBesi: 18, akgNatrium: 1500, akgZinc: 13, akgVitA: 950, akgVitC: 120,
-    morningPct: 25, lunchPct: 35, snackPct: 15,
+    bgnMinPct: 30, bgnMaxPct: 35,
+    morningPct: 25, lunchPct: 32.5, snackPct: 15,
   },
 ];
 

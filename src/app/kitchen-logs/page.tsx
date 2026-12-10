@@ -18,11 +18,9 @@ import { ComplianceBadge, LogStatusBadge } from "@/components/StatusBadge";
 import {
   calculateMenuNutrition,
   type FoodNutrientSource,
-  type MealTime,
   type TargetGroupRef,
   type WeightInputMode,
 } from "@/lib/nutrition-engine";
-import { MEAL_TIME_LABELS, MEAL_TIME_SHORT_LABELS } from "@/lib/constants";
 
 interface KitchenOption {
   id: string;
@@ -62,7 +60,6 @@ interface RecipeOption {
 interface KitchenLogRecord {
   id: string;
   logDate: string;
-  mealTime: MealTime;
   menuTitle: string;
   portionsPlanned: number;
   portionsActual: number;
@@ -133,7 +130,6 @@ export default function KitchenLogsPage() {
   // Create form state
   const [kitchenId, setKitchenId] = useState("");
   const [logDate, setLogDate] = useState("2026-12-09");
-  const [mealTime, setMealTime] = useState<MealTime>("MAKAN_SIANG");
   const [targetGroupId, setTargetGroupId] = useState("");
   const [menuTitle, setMenuTitle] = useState("");
   const [portionsPlanned, setPortionsPlanned] = useState(500);
@@ -210,9 +206,8 @@ export default function KitchenLogsPage() {
       portionMultiplier: 1,
       recipeOilAbsorptionPct: oilAbsorptionPct,
       targetGroup: selectedTarget,
-      mealTime,
     });
-  }, [draftItems, oilAbsorptionPct, selectedTarget, mealTime]);
+  }, [draftItems, oilAbsorptionPct, selectedTarget]);
 
   function applyRecipeTemplate(recipeId: string) {
     const r = recipes.find((x) => x.id === recipeId);
@@ -246,7 +241,6 @@ export default function KitchenLogsPage() {
         body: JSON.stringify({
           kitchenId,
           logDate,
-          mealTime,
           targetGroupId,
           menuTitle,
           portionsPlanned,
@@ -379,8 +373,10 @@ export default function KitchenLogsPage() {
                   />
                 </div>
 
-                <div>
-                  <label className="block text-xs font-semibold text-[#52635b] mb-1">Kelompok Sasaran</label>
+                <div className="sm:col-span-2">
+                  <label className="block text-xs font-semibold text-[#52635b] mb-1">
+                    Kelompok Sasaran MBG (Standar Juknis BGN • 1× Makan/Hari)
+                  </label>
                   <select
                     id="select-log-target"
                     value={targetGroupId}
@@ -391,19 +387,6 @@ export default function KitchenLogsPage() {
                       <option key={tg.id} value={tg.id}>
                         {tg.name} (Skala {tg.portionScale}×)
                       </option>
-                    ))}
-                  </select>
-                </div>
-
-                <div>
-                  <label className="block text-xs font-semibold text-[#52635b] mb-1">Waktu Makan</label>
-                  <select
-                    value={mealTime}
-                    onChange={(e) => setMealTime(e.target.value as MealTime)}
-                    className="w-full rounded-xl border border-[#dfe5de] bg-[#f9faf8] px-3 py-2 text-sm"
-                  >
-                    {Object.entries(MEAL_TIME_LABELS).map(([k, v]) => (
-                      <option key={k} value={k}>{v}</option>
                     ))}
                   </select>
                 </div>
@@ -718,7 +701,7 @@ export default function KitchenLogsPage() {
                     <tr key={l.id} className="hover:bg-[#f9faf8]">
                       <td className="py-2.5 px-3 whitespace-nowrap">
                         <div className="font-num font-semibold text-xs text-[#14211b]">
-                          {l.logDate.slice(0, 10)} • {MEAL_TIME_SHORT_LABELS[l.mealTime]}
+                          {l.logDate.slice(0, 10)}
                         </div>
                         <div className="text-xs font-semibold text-emerald-900">{l.kitchen.name}</div>
                         <div className="text-[11px] text-[#52635b]">{l.kitchen.sppg.name}</div>

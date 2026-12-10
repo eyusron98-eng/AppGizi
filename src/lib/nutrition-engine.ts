@@ -77,16 +77,22 @@ export interface TargetGroupRef {
   akgZinc: number;
   akgVitA: number;
   akgVitC: number;
-  morningPct: number;
-  lunchPct: number;
-  snackPct: number;
+  bgnMinPct?: number;
+  bgnMaxPct?: number;
+  morningPct?: number;
+  lunchPct?: number;
+  snackPct?: number;
 }
 
 export interface AkgComparison {
-  mealPctAllocation: number;
-  targets: NutrientProfile;
-  percentages: NutrientProfile; // % terhadap target waktu makan (100% = tepat sesuai target makan)
-  dailyPercentages: NutrientProfile; // % terhadap AKG harian penuh
+  bgnMinPct: number; // batas bawah % AKG Juknis BGN (PK: 20%, PB: 30%)
+  bgnMaxPct: number; // batas atas % AKG Juknis BGN (PK: 25%, PB: 35%)
+  mealPctAllocation: number; // titik tengah % AKG Juknis BGN (PK: 22.5%, PB: 32.5%)
+  minTargets: NutrientProfile; // target minimum Juknis BGN
+  maxTargets: NutrientProfile; // target maksimum Juknis BGN
+  targets: NutrientProfile; // target acuan tengah Juknis BGN
+  percentages: NutrientProfile; // % terhadap target acuan tengah Juknis BGN
+  dailyPercentages: NutrientProfile; // % terhadap AKG harian penuh (100% AKG)
   complianceStatus: ComplianceStatus;
   warnings: string[];
 }
@@ -214,21 +220,44 @@ export function computeEffectiveGrams(input: CalculationIngredientInput): {
   }
 }
 
-export function getMealAllocationPct(target: TargetGroupRef, mealTime: MealTime): number {
-  if (mealTime === "MAKAN_PAGI") return target.morningPct || 25;
-  if (mealTime === "SELINGAN") return target.snackPct || 15;
-  return target.lunchPct || 35;
+const SMALL_PORTION_CODES = new Set(["BALITA", "PAUD_TK", "SD_1_3"]);
+
+/**
+ * Mengembalikan rentang persentase kecukupan gizi 1× makan MBG sesuai Juknis BGN:
+ * - Porsi Kecil (Balita, PAUD/TK/RA, SD Kelas 1–3): 20% – 25% AKG harian (acuan tengah 22,5%)
+ * - Porsi Besar (SD Kelas 4–6, SMP, SMA, Ibu Hamil, Ibu Menyusui): 30% – 35% AKG harian (acuan tengah 32,5%)
+ */
+export function getBgnAllocationRange(target: TargetGroupRef): {
+  minPct: number;
+  maxPct: number;
+  midPct: number;
+} {
+  if (
+    typeof target.bgnMinPct === "number" &&
+    typeof target.bgnMaxPct === "number" &&
+    target.bgnMinPct > 0 &&
+    target.bgnMaxPct >= target.bgnMinPct
+  ) {
+    return {
+      minPct: target.bgnMinPct,
+      maxPct: target.bgnMaxPct,
+      midPct: round1((target.bgnMinPct + target.bgnMaxPct) / 2),
+    };
+  }
+  const isSmall = SMALL_PORTION_CODES.has((target.code || "").toUpperCase());
+  const minPct = isSmall ? 20 : 30;
+  const maxPct = isSmall ? 25 : 35;
+  return { minPct, maxPct, midPct: round1((minPct + maxPct) / 2) };
 }
 
-export function evaluateAkgCompliance(
-  perPortion: NutrientProfile,
-  targetGroup: TargetGroupRef,
-  mealTime: MealTime
-): AkgComparison {
-  const mealPctAllocation = getMealAllocationPct(targetGroup, mealTime);
-  const ratio = mealPctAllocation / 100;
+export function getMealAllocationPct(target: TargetGroupRef, _mealTime?: MealTime): number {
+  void _mealTime;
+  return getBgnAllocationRange(target).midPct;
+}
 
-  const targets: NutrientProfile = {
+function buildTargetProfile(targetGroup: TargetGroupRef, pct: number): NutrientProfile {
+  const ratio = pct / 100;
+  return {
     energi: round1(targetGroup.akgEnergi * ratio),
     protein: round1(targetGroup.akgProtein * ratio),
     lemak: round1(targetGroup.akgLemak * ratio),
@@ -241,6 +270,20 @@ export function evaluateAkgCompliance(
     vitA: round1(targetGroup.akgVitA * ratio),
     vitC: round1(targetGroup.akgVitC * ratio),
   };
+}
+
+export function evaluateAkgCompliance(
+  perPortion: NutrientProfile,
+  targetGroup: TargetGroupRef,
+  _mealTime?: MealTime
+): AkgComparison {
+  void _mealTime;
+  const { minPct: bgnMinPct, maxPct: bgnMaxPct, midPct: mealPctAllocation } =
+    getBgnAllocationRange(targetGroup);
+
+  const minTargets = buildTargetProfile(targetGroup, bgnMinPct);
+  const maxTargets = buildTargetProfile(targetGroup, bgnMaxPct);
+  const targets = buildTargetProfile(targetGroup, mealPctAllocation);
 
   const pctOf = (actual: number, target: number) =>
     target > 0 ? round1((actual / target) * 100) : 0;
@@ -274,37 +317,64 @@ export function evaluateAkgCompliance(
   };
 
   const warnings: string[] = [];
-  if (percentages.energi < 80) {
-    warnings.push(`Energi kurang (${percentages.energi}% dari target ${targets.energi} kkal)`);
-  } else if (percentages.energi > 120) {
-    warnings.push(`Energi berlebih (${percentages.energi}% dari target ${targets.energi} kkal)`);
+  if (perPortion.energi < minTargets.energi * 0.95) {
+    warnings.push(
+      `Energi di bawah rentang Juknis BGN (${perPortion.energi} kkal vs standar ${minTargets.energi}–${maxTargets.energi} kkal / ${bgnMinPct}–${bgnMaxPct}% AKG)`
+    );
+  } else if (perPortion.energi > maxTargets.energi * 1.1) {
+    warnings.push(
+      `Energi melebihi rentang atas Juknis BGN (${perPortion.energi} kkal vs standar ${minTargets.energi}–${maxTargets.energi} kkal / ${bgnMinPct}–${bgnMaxPct}% AKG)`
+    );
   }
 
-  if (percentages.protein < 80) {
-    warnings.push(`Protein kurang (${percentages.protein}% dari target ${targets.protein} g)`);
+  if (perPortion.protein < minTargets.protein) {
+    warnings.push(
+      `Protein di bawah batas minimal BGN (${perPortion.protein} g vs minimal ${minTargets.protein} g)`
+    );
   }
-  if (percentages.lemak > 125) {
-    warnings.push(`Lemak tinggi (${percentages.lemak}% dari target ${targets.lemak} g)`);
+  if (perPortion.lemak > maxTargets.lemak * 1.25) {
+    warnings.push(
+      `Lemak tinggi (${perPortion.lemak} g vs batas atas BGN ${maxTargets.lemak} g)`
+    );
   }
-  if (percentages.natrium > 115) {
-    warnings.push(`Natrium melebihi anjuran (${percentages.natrium}% dari batas ${targets.natrium} mg)`);
+  if (perPortion.natrium > maxTargets.natrium * 1.15) {
+    warnings.push(
+      `Natrium melebihi anjuran (${perPortion.natrium} mg vs batas ${maxTargets.natrium} mg)`
+    );
   }
-  if (percentages.serat < 70) {
-    warnings.push(`Serat rendah (${percentages.serat}% dari target ${targets.serat} g)`);
+  if (perPortion.serat < minTargets.serat * 0.7) {
+    warnings.push(
+      `Serat rendah (${perPortion.serat} g vs minimal BGN ${minTargets.serat} g)`
+    );
   }
 
-  // Penentuan status kepatuhan utama berdasarkan Energi (rentang 90-115%) dan Protein (minimal >=90%)
+  // Penentuan status kepatuhan berdasarkan Standar Juknis BGN (1× makan MBG):
+  // - MEMENUHI : Energi dalam rentang BGN (toleransi operasional ≥95% batas bawah s.d. ≤110% batas atas) DAN Protein ≥ batas bawah BGN
+  // - KURANG   : Energi < 80% batas bawah BGN ATAU Protein < 80% batas bawah BGN
+  // - BERLEBIH : Energi > 125% batas atas BGN
+  // - MENDEKATI: Antara batas kurang/berlebih dengan rentang ideal BGN
   let complianceStatus: ComplianceStatus = "MEMENUHI";
-  if (percentages.energi < 80 || percentages.protein < 80) {
+  if (
+    perPortion.energi < minTargets.energi * 0.8 ||
+    perPortion.protein < minTargets.protein * 0.8
+  ) {
     complianceStatus = "KURANG";
-  } else if (percentages.energi > 125) {
+  } else if (perPortion.energi > maxTargets.energi * 1.25) {
     complianceStatus = "BERLEBIH";
-  } else if (percentages.energi < 90 || percentages.protein < 90 || percentages.energi > 115) {
+  } else if (
+    perPortion.energi < minTargets.energi * 0.95 ||
+    perPortion.energi > maxTargets.energi * 1.1 ||
+    perPortion.protein < minTargets.protein
+  ) {
     complianceStatus = "MENDEKATI";
   }
 
   return {
+    bgnMinPct,
+    bgnMaxPct,
     mealPctAllocation,
+    minTargets,
+    maxTargets,
     targets,
     percentages,
     dailyPercentages,

@@ -174,9 +174,12 @@ model TargetGroup {
   akgZinc      Float
   akgVitA      Float
   akgVitC      Float
-  // Alokasi % AKG per waktu makan (MBG BGN)
+  // Standar Juknis BGN 1x Makan MBG (% AKG harian: Porsi Kecil 20-25%, Porsi Besar 30-35%)
+  bgnMinPct    Float   @default(30)
+  bgnMaxPct    Float   @default(35)
+  // Kolom legacy untuk kompatibilitas backward
   morningPct   Float   @default(25)
-  lunchPct     Float   @default(35)
+  lunchPct     Float   @default(32.5)
   snackPct     Float   @default(15)
 
   menuCycleItems MenuCycleItem[]

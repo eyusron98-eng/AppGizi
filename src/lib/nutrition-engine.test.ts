@@ -113,27 +113,64 @@ describe("Nutrition Engine (TKPI / DKBM / AKG MBG)", () => {
     assert.equal(calc.perPortion.lemak, 20.8); // 10.8 + 10
   });
 
-  it("melakukan scaling porsi kecil/besar & mengevaluasi kepatuhan AKG makan siang", () => {
+  it("melakukan scaling porsi & mengevaluasi kepatuhan Juknis BGN Porsi Besar (30-35% AKG)", () => {
     const calc = calculateMenuNutrition({
       ingredients: [
-        { food: BERAS_PUTIH, inputMode: "BERAT_BERSIH", quantity: 120 }, // ~428.4 kkal
+        { food: BERAS_PUTIH, inputMode: "BERAT_BERSIH", quantity: 110 }, // ~392.7 kkal
         { food: TELUR_AYAM, inputMode: "BERAT_BERSIH", quantity: 100 }, // ~154 kkal
       ],
       yieldPortions: 1,
       portionMultiplier: 1.0,
-      recipeOilAbsorptionPct: 10,
-      targetGroup: TARGET_SD_4_6,
-      mealTime: "MAKAN_SIANG", // target energi 35% * 2000 = 700 kkal, protein 35% * 55 = 19.3g
+      recipeOilAbsorptionPct: 5, // ~92.8 kkal -> total ~639.5 kkal (pas di tengah 600-700 kkal BGN)
+      targetGroup: TARGET_SD_4_6, // 2000 kkal -> BGN 30-35% = 600-700 kkal (mid 650), protein min 16.5g
     });
 
     assert.ok(calc.akgComparison);
-    assert.equal(calc.akgComparison.targets.energi, 700);
-    assert.equal(calc.akgComparison.targets.protein, 19.3);
-    assert.ok(calc.perPortion.energi > 650);
+    assert.equal(calc.akgComparison.bgnMinPct, 30);
+    assert.equal(calc.akgComparison.bgnMaxPct, 35);
+    assert.equal(calc.akgComparison.minTargets.energi, 600);
+    assert.equal(calc.akgComparison.maxTargets.energi, 700);
+    assert.equal(calc.akgComparison.targets.energi, 650);
+    assert.ok(calc.perPortion.energi >= 600 && calc.perPortion.energi <= 700);
     assert.equal(calc.akgComparison.complianceStatus, "MEMENUHI");
   });
 
-  it("mendeteksi status KURANG saat energi & protein jauh di bawah target", () => {
+  it("mengevaluasi Porsi Kecil (SD 1-3) sesuai rentang Juknis BGN 20-25% AKG", () => {
+    const targetSd13 = {
+      ...TARGET_SD_4_6,
+      code: "SD_1_3",
+      name: "SD / MI Kelas 1–3 (Porsi Kecil)",
+      akgEnergi: 1650,
+      akgProtein: 40,
+      akgLemak: 55,
+      akgKarbo: 250,
+      bgnMinPct: 20,
+      bgnMaxPct: 25,
+    };
+    const cmp = evaluateAkgCompliance(
+      {
+        energi: 390,
+        protein: 14,
+        lemak: 12,
+        karbohidrat: 55,
+        serat: 4,
+        kalsium: 220,
+        besi: 2.5,
+        natrium: 220,
+        zinc: 1.5,
+        vitA: 120,
+        vitC: 15,
+      },
+      targetSd13
+    );
+    assert.equal(cmp.bgnMinPct, 20);
+    assert.equal(cmp.bgnMaxPct, 25);
+    assert.equal(cmp.minTargets.energi, 330);
+    assert.equal(cmp.maxTargets.energi, 412.5);
+    assert.equal(cmp.complianceStatus, "MEMENUHI");
+  });
+
+  it("mendeteksi status KURANG saat energi & protein jauh di bawah batas minimal BGN", () => {
     const cmp = evaluateAkgCompliance(
       {
         energi: 300,
@@ -148,8 +185,7 @@ describe("Nutrition Engine (TKPI / DKBM / AKG MBG)", () => {
         vitA: 50,
         vitC: 5,
       },
-      TARGET_SD_4_6,
-      "MAKAN_SIANG"
+      TARGET_SD_4_6
     );
     assert.equal(cmp.complianceStatus, "KURANG");
     assert.ok(cmp.warnings.length >= 2);

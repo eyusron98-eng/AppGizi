@@ -4,12 +4,10 @@ import React, { useEffect, useState } from "react";
 import { CalendarRange, Plus, X, CheckCircle2 } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
 import { ComplianceBadge } from "@/components/StatusBadge";
-import { MEAL_TIME_SHORT_LABELS } from "@/lib/constants";
 
 interface CycleItem {
   id: string;
   dayNumber: number;
-  mealTime: string;
   portionMultiplier: number;
   targetGroup: { id: string; code: string; name: string };
   recipe: { id: string; code: string; name: string };
@@ -55,7 +53,6 @@ export default function MenuCyclesPage() {
   const [cycleDays, setCycleDays] = useState(7);
   const [startDate, setStartDate] = useState("2027-01-01");
   const [targetGroupId, setTargetGroupId] = useState("");
-  const [mealTime, setMealTime] = useState("MAKAN_SIANG");
   const [saving, setSaving] = useState(false);
   const [msg, setMsg] = useState("");
 
@@ -127,7 +124,6 @@ export default function MenuCyclesPage() {
       const scale = tg?.portionScale || 1.0;
       const items = Array.from({ length: cycleDays }, (_, i) => ({
         dayNumber: i + 1,
-        mealTime,
         targetGroupId,
         recipeId: recipes[i % recipes.length].id,
         portionMultiplier: scale,
@@ -215,7 +211,7 @@ export default function MenuCyclesPage() {
                   >
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <span className="text-xs font-bold text-emerald-900">
-                        {it.targetGroup.name} • {MEAL_TIME_SHORT_LABELS[it.mealTime]}
+                        {it.targetGroup.name}
                       </span>
                       {it.computed.akgComparison && (
                         <ComplianceBadge status={it.computed.akgComparison.complianceStatus} />
@@ -311,31 +307,19 @@ export default function MenuCyclesPage() {
               </div>
             </div>
 
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label className="block text-xs font-semibold text-[#52635b] mb-1">Kelompok Sasaran Utama</label>
-                <select
-                  value={targetGroupId}
-                  onChange={(e) => setTargetGroupId(e.target.value)}
-                  className="w-full rounded-xl border border-[#dfe5de] px-3 py-2 text-sm"
-                >
-                  {targetGroups.map((tg) => (
-                    <option key={tg.id} value={tg.id}>{tg.name}</option>
-                  ))}
-                </select>
-              </div>
-              <div>
-                <label className="block text-xs font-semibold text-[#52635b] mb-1">Waktu Makan</label>
-                <select
-                  value={mealTime}
-                  onChange={(e) => setMealTime(e.target.value)}
-                  className="w-full rounded-xl border border-[#dfe5de] px-3 py-2 text-sm"
-                >
-                  <option value="MAKAN_PAGI">Makan Pagi</option>
-                  <option value="MAKAN_SIANG">Makan Siang</option>
-                  <option value="SELINGAN">Selingan</option>
-                </select>
-              </div>
+            <div>
+              <label className="block text-xs font-semibold text-[#52635b] mb-1">
+                Kelompok Sasaran Utama (Standar Juknis BGN • 1× Makan/Hari)
+              </label>
+              <select
+                value={targetGroupId}
+                onChange={(e) => setTargetGroupId(e.target.value)}
+                className="w-full rounded-xl border border-[#dfe5de] px-3 py-2 text-sm"
+              >
+                {targetGroups.map((tg) => (
+                  <option key={tg.id} value={tg.id}>{tg.name}</option>
+                ))}
+              </select>
             </div>
 
             <p className="text-xs text-[#52635b] bg-[#f7f8f5] rounded-xl p-3">

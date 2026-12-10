@@ -4,7 +4,7 @@ import React, { useEffect, useState } from "react";
 import { Printer, FileSpreadsheet, CheckCircle2, FileText } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
 import { ComplianceBadge } from "@/components/StatusBadge";
-import { COMPLIANCE_LABELS, MEAL_TIME_SHORT_LABELS } from "@/lib/constants";
+import { COMPLIANCE_LABELS } from "@/lib/constants";
 
 interface SppgOption {
   id: string;
@@ -329,7 +329,7 @@ export default function ReportsPage() {
                 {report.summary.avgEnergi} <span className="text-xs font-normal">kkal</span>
               </div>
               <div className="text-[11px] text-emerald-800 font-num font-semibold">
-                {report.summary.avgPctAkgEnergi}% dari target waktu makan
+                {report.summary.avgPctAkgEnergi}% dari acuan Juknis BGN
               </div>
             </div>
 
@@ -339,7 +339,7 @@ export default function ReportsPage() {
                 {report.summary.avgProtein} <span className="text-xs font-normal">g</span>
               </div>
               <div className="text-[11px] text-emerald-800 font-num font-semibold">
-                {report.summary.avgPctAkgProtein}% dari target waktu makan
+                {report.summary.avgPctAkgProtein}% dari acuan Juknis BGN
               </div>
             </div>
           </section>
@@ -468,9 +468,6 @@ export default function ReportsPage() {
                     <tr key={l.id}>
                       <td className="py-1.5 px-2 whitespace-nowrap">
                         {l.logDate.slice(0, 10)}
-                        <div className="text-[10px] font-sans text-[#52635b]">
-                          {MEAL_TIME_SHORT_LABELS[l.mealTime]}
-                        </div>
                       </td>
                       <td className="py-1.5 px-2 font-sans">
                         <div className="font-semibold text-[#14211b]">

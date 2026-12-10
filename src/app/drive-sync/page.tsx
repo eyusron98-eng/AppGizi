@@ -18,7 +18,6 @@ import { ComplianceBadge } from "@/components/StatusBadge";
 import {
   calculateMenuNutrition,
   type FoodNutrientSource,
-  type MealTime,
   type TargetGroupRef,
   type WeightInputMode,
 } from "@/lib/nutrition-engine";
@@ -85,10 +84,9 @@ export default function DriveSyncPage() {
   const [parsed, setParsed] = useState<ParsedKitchenMenuSheet | null>(null);
   const [rows, setRows] = useState<EditableRow[]>([]);
 
-  // Confirmation settings
+  // Confirmation settings (1× makan MBG per hari sesuai Juknis BGN)
   const [kitchenId, setKitchenId] = useState("");
   const [logDate, setLogDate] = useState("2026-12-09");
-  const [mealTime, setMealTime] = useState<MealTime>("MAKAN_SIANG");
   const [menuTitle, setMenuTitle] = useState("");
   const [targetBesarId, setTargetBesarId] = useState("");
   const [targetKecilId, setTargetKecilId] = useState("");
@@ -286,9 +284,8 @@ export default function DriveSyncPage() {
       portionMultiplier: 1,
       recipeOilAbsorptionPct: 0,
       targetGroup: tgBesar,
-      mealTime,
     });
-  }, [rows, foodMap, tgBesar, mealTime]);
+  }, [rows, foodMap, tgBesar]);
 
   const calcKecil = useMemo(() => {
     const active = rows
@@ -305,9 +302,8 @@ export default function DriveSyncPage() {
       portionMultiplier: 1,
       recipeOilAbsorptionPct: 0,
       targetGroup: tgKecil,
-      mealTime,
     });
-  }, [rows, foodMap, tgKecil, mealTime]);
+  }, [rows, foodMap, tgKecil]);
 
   function updateRow(uid: string, patch: Partial<EditableRow>) {
     setRows((prev) => prev.map((r) => (r.uid === uid ? { ...r, ...patch } : r)));
@@ -334,7 +330,6 @@ export default function DriveSyncPage() {
         body: JSON.stringify({
           kitchenId,
           logDate,
-          mealTime,
           menuTitle,
           spreadsheetName: activeSpreadsheet?.name || "",
           sheetName: selectedTab,
@@ -611,14 +606,14 @@ export default function DriveSyncPage() {
                   <div className="text-[10px] font-sans text-emerald-200/80">Energi</div>
                   <div className="text-lg font-extrabold">{calcBesar.perPortion.energi}</div>
                   <div className="text-[10px] text-emerald-300">
-                    {calcBesar.akgComparison?.percentages.energi ?? 0}% AKG
+                    {calcBesar.akgComparison?.dailyPercentages.energi ?? 0}% AKG harian
                   </div>
                 </div>
                 <div>
                   <div className="text-[10px] font-sans text-emerald-200/80">Protein</div>
                   <div className="text-lg font-extrabold">{calcBesar.perPortion.protein}g</div>
                   <div className="text-[10px] text-emerald-300">
-                    {calcBesar.akgComparison?.percentages.protein ?? 0}% AKG
+                    Min BGN {calcBesar.akgComparison?.minTargets.protein ?? 0}g
                   </div>
                 </div>
                 <div>
@@ -636,6 +631,18 @@ export default function DriveSyncPage() {
                   <div className="text-[10px] text-emerald-200/70">mg per porsi</div>
                 </div>
               </div>
+
+              {calcBesar.akgComparison && (
+                <div className="rounded-lg bg-[#f4f7f4] border border-[#e3eae3] px-3 py-1.5 text-[11px] text-[#354c40] font-num flex flex-wrap justify-between gap-1">
+                  <span>
+                    <strong className="font-sans">Juknis BGN ({calcBesar.akgComparison.bgnMinPct}–{calcBesar.akgComparison.bgnMaxPct}% AKG):</strong>{" "}
+                    {calcBesar.akgComparison.minTargets.energi}–{calcBesar.akgComparison.maxTargets.energi} kkal
+                  </span>
+                  <span>
+                    Protein ≥ {calcBesar.akgComparison.minTargets.protein}g • Lemak {calcBesar.akgComparison.minTargets.lemak}–{calcBesar.akgComparison.maxTargets.lemak}g
+                  </span>
+                </div>
+              )}
 
               <div className="text-[11px] text-[#52635b] flex justify-between font-num">
                 <span>
@@ -694,14 +701,14 @@ export default function DriveSyncPage() {
                   <div className="text-[10px] font-sans text-emerald-200/80">Energi</div>
                   <div className="text-lg font-extrabold">{calcKecil.perPortion.energi}</div>
                   <div className="text-[10px] text-emerald-300">
-                    {calcKecil.akgComparison?.percentages.energi ?? 0}% AKG
+                    {calcKecil.akgComparison?.dailyPercentages.energi ?? 0}% AKG harian
                   </div>
                 </div>
                 <div>
                   <div className="text-[10px] font-sans text-emerald-200/80">Protein</div>
                   <div className="text-lg font-extrabold">{calcKecil.perPortion.protein}g</div>
                   <div className="text-[10px] text-emerald-300">
-                    {calcKecil.akgComparison?.percentages.protein ?? 0}% AKG
+                    Min BGN {calcKecil.akgComparison?.minTargets.protein ?? 0}g
                   </div>
                 </div>
                 <div>
@@ -719,6 +726,18 @@ export default function DriveSyncPage() {
                   <div className="text-[10px] text-emerald-200/70">mg per porsi</div>
                 </div>
               </div>
+
+              {calcKecil.akgComparison && (
+                <div className="rounded-lg bg-[#f4f7f4] border border-[#e3eae3] px-3 py-1.5 text-[11px] text-[#354c40] font-num flex flex-wrap justify-between gap-1">
+                  <span>
+                    <strong className="font-sans">Juknis BGN ({calcKecil.akgComparison.bgnMinPct}–{calcKecil.akgComparison.bgnMaxPct}% AKG):</strong>{" "}
+                    {calcKecil.akgComparison.minTargets.energi}–{calcKecil.akgComparison.maxTargets.energi} kkal
+                  </span>
+                  <span>
+                    Protein ≥ {calcKecil.akgComparison.minTargets.protein}g • Lemak {calcKecil.akgComparison.minTargets.lemak}–{calcKecil.akgComparison.maxTargets.lemak}g
+                  </span>
+                </div>
+              )}
 
               <div className="text-[11px] text-[#52635b] flex justify-between font-num">
                 <span>
@@ -863,7 +882,7 @@ export default function DriveSyncPage() {
               <ShieldCheck className="h-5 w-5" /> Konfirmasi Ahli Gizi (AG) &amp; Simpan ke Laporan SPPG
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
               <div>
                 <label className="block font-semibold text-[#52635b] mb-1">Dapur / SPPG Tujuan</label>
                 <select
@@ -887,18 +906,6 @@ export default function DriveSyncPage() {
                   onChange={(e) => setLogDate(e.target.value)}
                   className="w-full rounded-xl border border-[#dfe5de] bg-[#f9faf8] px-3 py-2 text-xs font-num"
                 />
-              </div>
-              <div>
-                <label className="block font-semibold text-[#52635b] mb-1">Waktu Makan</label>
-                <select
-                  value={mealTime}
-                  onChange={(e) => setMealTime(e.target.value as MealTime)}
-                  className="w-full rounded-xl border border-[#dfe5de] bg-[#f9faf8] px-3 py-2 text-xs"
-                >
-                  <option value="MAKAN_SIANG">Makan Siang (30–35% AKG)</option>
-                  <option value="MAKAN_PAGI">Makan Pagi (20–25% AKG)</option>
-                  <option value="SELINGAN">Selingan (10–15% AKG)</option>
-                </select>
               </div>
               <div>
                 <label className="block font-semibold text-[#52635b] mb-1">Ringkasan Menu</label>

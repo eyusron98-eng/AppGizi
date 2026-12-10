@@ -67,7 +67,7 @@ export async function GET() {
   // Sheet 3: Log Gizi Harian Dapur
   const s3 = wb.addWorksheet("Log_Gizi_Harian");
   const h3 = s3.addRow([
-    "Tanggal", "Kode Dapur", "Nama Dapur", "SPPG", "Waktu Makan", "Kelompok Sasaran",
+    "Tanggal", "Kode Dapur", "Nama Dapur", "SPPG", "Kelompok Sasaran",
     "Nama Menu", "Porsi Rencana", "Porsi Aktual", "Energi (kkal)", "Protein (g)",
     "Lemak (g)", "Karbohidrat (g)", "Serat (g)", "Kalsium (mg)", "Zat Besi (mg)",
     "% AKG Energi", "% AKG Protein", "Kepatuhan", "Status", "Catatan",
@@ -79,7 +79,6 @@ export async function GET() {
       l.kitchen.code,
       l.kitchen.name,
       l.kitchen.sppg.name,
-      l.mealTime,
       l.targetGroup.code,
       l.menuTitle,
       l.portionsPlanned,
@@ -98,7 +97,7 @@ export async function GET() {
       l.notes || "",
     ]);
   }
-  s3.columns.forEach((col, i) => { col.width = i === 6 ? 38 : 16; });
+  s3.columns.forEach((col, i) => { col.width = i === 5 ? 38 : 16; });
 
   const buffer = await wb.xlsx.writeBuffer();
   const today = new Date().toISOString().slice(0, 10);

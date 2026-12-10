@@ -3,7 +3,7 @@ import ExcelJS from "exceljs";
 import { prisma } from "@/lib/prisma";
 import { getSessionUser, scopeSppgFilter } from "@/lib/auth";
 import { round1 } from "@/lib/nutrition-engine";
-import { COMPLIANCE_LABELS, LOG_STATUS_LABELS, MEAL_TIME_SHORT_LABELS } from "@/lib/constants";
+import { COMPLIANCE_LABELS, LOG_STATUS_LABELS } from "@/lib/constants";
 
 export async function GET(request: Request) {
   const user = await getSessionUser();
@@ -142,13 +142,13 @@ export async function GET(request: Request) {
   // === SHEET 2: LOG GIZI HARIAN ===
   const s2 = wb.addWorksheet("Log Gizi Harian");
   const s2Header = s2.addRow([
-    "Tanggal", "Dapur", "Waktu Makan", "Kelompok Sasaran", "Menu",
+    "Tanggal", "Dapur", "Kelompok Sasaran", "Menu",
     "Porsi Rencana", "Porsi Aktual",
-    "Energi (kkal)", "Target Energi", "% AKG Energi",
-    "Protein (g)", "Target Protein", "% AKG Protein",
+    "Energi (kkal)", "Target Energi BGN", "% AKG Energi",
+    "Protein (g)", "Target Protein BGN", "% AKG Protein",
     "Lemak (g)", "Karbo (g)", "Serat (g)",
     "Kalsium (mg)", "Zat Besi (mg)", "Natrium (mg)", "Zinc (mg)", "Vit A (mcg)", "Vit C (mg)",
-    "Kepatuhan", "Status Verifikasi",
+    "Kepatuhan BGN", "Status Verifikasi",
   ]);
   s2Header.eachCell((cell) => {
     cell.fill = headerFill;
@@ -160,7 +160,6 @@ export async function GET(request: Request) {
     const row = s2.addRow([
       l.logDate.toISOString().slice(0, 10),
       l.kitchen.name,
-      MEAL_TIME_SHORT_LABELS[l.mealTime] || l.mealTime,
       l.targetGroup.name,
       l.menuTitle,
       l.portionsPlanned,
@@ -188,7 +187,7 @@ export async function GET(request: Request) {
     });
   }
   s2.columns.forEach((col, i) => {
-    col.width = i === 4 ? 42 : i === 1 || i === 3 ? 22 : 14;
+    col.width = i === 3 ? 42 : i === 1 || i === 2 ? 22 : 14;
   });
 
   // === SHEET 3: RINCIAN BAHAN & BDD ===

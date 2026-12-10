@@ -39,17 +39,17 @@ export async function GET(request: Request) {
   } else if (type === "kitchen_logs") {
     const ws = wb.addWorksheet("Template_Log_Dapur");
     const hdr = ws.addRow([
-      "Tanggal", "Kode Dapur", "Waktu Makan", "Kelompok Sasaran", "Nama Menu",
+      "Tanggal", "Kode Dapur", "Kelompok Sasaran", "Nama Menu",
       "Porsi Rencana", "Porsi Aktual", "Energi (kkal)", "Protein (g)", "Lemak (g)",
       "Karbohidrat (g)", "Serat (g)", "Kalsium (mg)", "Zat Besi (mg)", "Catatan",
     ]);
     hdr.eachCell((c) => { c.fill = headerFill; c.font = headerFont; });
     ws.addRow([
-      "2026-12-10", "DPR-BDG01-A", "MAKAN_SIANG", "SD_4_6",
+      "2026-12-10", "DPR-CIPAKU-2", "SD_4_6",
       "Nasi Putih, Ayam Kecap, Tempe Bacem, Sayur Sop, Pisang & Susu UHT",
-      850, 845, 695.5, 29.8, 22.4, 94.2, 6.1, 245, 4.2, "Produksi sesuai jadwal",
+      850, 845, 640.5, 24.8, 21.4, 86.2, 6.1, 245, 4.2, "Produksi sesuai jadwal",
     ]);
-    ws.columns.forEach((col, i) => { col.width = i === 4 ? 42 : 18; });
+    ws.columns.forEach((col, i) => { col.width = i === 3 ? 42 : 18; });
   } else {
     const ws = wb.addWorksheet("Template_Bahan_TKPI");
     const hdr = ws.addRow([
