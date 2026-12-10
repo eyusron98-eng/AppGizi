@@ -17,9 +17,20 @@ import {
   Menu,
   X,
   ShieldCheck,
+  Wallet,
 } from "lucide-react";
 import { ROLE_LABELS } from "@/lib/constants";
 import type { SessionUser } from "@/lib/auth";
+
+const KEUANGAN_ROLES = new Set([
+  "ADMIN_PUSAT",
+  "PIC_DAPUR",
+  "AUDITOR",
+  "YAYASAN",
+  "AKUNTAN",
+  "ASLAP",
+  "ASISTEN_ADMIN",
+]);
 
 const NAV_ITEMS = [
   { href: "/", label: "Dashboard Analitik", icon: LayoutDashboard, id: "nav-dashboard" },
@@ -122,6 +133,27 @@ export function AppShell({
               </Link>
             );
           })}
+
+          {user && KEUANGAN_ROLES.has(user.role) && (
+            <div className="pt-3 mt-3 border-t border-white/10">
+              <div className="px-3.5 pb-1.5 text-[10px] font-bold uppercase tracking-wider text-emerald-300/70">
+                Modul Terpadu
+              </div>
+              <Link
+                id="nav-keuangan"
+                href="/keuangan"
+                onClick={() => setMobileOpen(false)}
+                className={`flex items-center gap-3 rounded-xl px-3.5 py-2.5 text-sm font-semibold transition-colors ${
+                  pathname.startsWith("/keuangan")
+                    ? "bg-amber-500 text-[#0f291e] shadow-sm"
+                    : "bg-emerald-800/60 text-emerald-50 hover:bg-emerald-700/80"
+                }`}
+              >
+                <Wallet className="h-4.5 w-4.5 shrink-0" />
+                <span>Keuangan MBG</span>
+              </Link>
+            </div>
+          )}
         </nav>
 
         {/* User Profile Footer */}

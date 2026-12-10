@@ -10,7 +10,8 @@
     "postinstall": "prisma generate",
     "db:push": "prisma db push",
     "db:seed": "tsx prisma/seed.ts",
-    "test": "tsx --test src/lib/nutrition-engine.test.ts src/lib/excel-sync.test.ts src/lib/drive-menu-parser.test.ts src/lib/google-cli.test.ts"
+    "db:import-keuangan": "tsx prisma/import-keuangan-sheet.ts",
+    "test": "tsx --test src/lib/nutrition-engine.test.ts src/lib/excel-sync.test.ts src/lib/drive-menu-parser.test.ts src/lib/google-cli.test.ts src/lib/keuangan/keuangan.test.ts"
   },
   "dependencies": {
     "@prisma/client": "^6.19.3",

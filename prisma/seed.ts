@@ -690,39 +690,58 @@ async function main() {
   const sppgData = [
     {
       code: "SPPG-CPK-02",
-      name: "SPPG Cipaku 2",
+      finDapurId: "D004",
+      finKode: "CPK02",
+      name: "SPPG Cipaku 02",
       region: "Jawa Barat",
-      address: "Unit Dapur SPPG Cipaku 2",
-      headName: "Kepala SPPG Cipaku 2",
-      nutritionistName: "Ahli Gizi SPPG Cipaku 2",
-      letterheadNote: "Satuan Pelayanan Pemenuhan Gizi — SPPG Cipaku 2",
+      address: "Jalan batu jengkol, RT 01 RW 14 Desa Cipaku Kecamatan Paseh Kabupaten Bandung Jawa Barat 40383",
+      headName: "PIC Dapur Cipaku 02",
+      nutritionistName: "Ahli Gizi SPPG Cipaku 02",
+      letterheadNote: "Satuan Pelayanan Pemenuhan Gizi — SPPG Cipaku 02",
     },
     {
       code: "SPPG-CPJ-02",
-      name: "SPPG Cipeujeuh 2",
+      finDapurId: "D001",
+      finKode: "CPJ02",
+      name: "SPPG BANDUNG PACET CIPEUJEUH 02",
       region: "Jawa Barat",
-      address: "Unit Dapur SPPG Cipeujeuh 2",
-      headName: "Kepala SPPG Cipeujeuh 2",
-      nutritionistName: "Ahli Gizi SPPG Cipeujeuh 2",
-      letterheadNote: "Satuan Pelayanan Pemenuhan Gizi — SPPG Cipeujeuh 2",
+      address: "Kp. Butul Girang Rt 01/ Rw 05, Kelurahan Cipeujeuh, Kecamatan Ciparay, Kabupaten Bandung, 40385",
+      headName: "PIC Dapur Cipeujeuh 02",
+      nutritionistName: "Ahli Gizi SPPG Cipeujeuh 02",
+      letterheadNote: "Satuan Pelayanan Pemenuhan Gizi — SPPG Cipeujeuh 02",
     },
     {
       code: "SPPG-MKS-01",
-      name: "SPPG Mekarsari",
+      finDapurId: "D002",
+      finKode: "MKS01",
+      name: "SPPG Bandung Pacet Mekarsari 1",
       region: "Jawa Barat",
-      address: "Unit Dapur SPPG Mekarsari",
-      headName: "Kepala SPPG Mekarsari",
-      nutritionistName: "Ahli Gizi SPPG Mekarsari",
-      letterheadNote: "Satuan Pelayanan Pemenuhan Gizi — SPPG Mekarsari",
+      address: "Kp. Sukanagara RT 004 RW 006 Desa. Mekarsari, Kec. Pacet, Kab.Bandung, Jawa Barat 40385",
+      headName: "PIC Dapur Mekarsari 1",
+      nutritionistName: "Ahli Gizi SPPG Mekarsari 1",
+      letterheadNote: "Satuan Pelayanan Pemenuhan Gizi — SPPG Mekarsari 1",
     },
     {
       code: "SPPG-SKM-01",
-      name: "SPPG Sukamukti",
+      finDapurId: "D003",
+      finKode: "SKM01",
+      name: "SPPG Sukamukti 01",
       region: "Jawa Barat",
-      address: "Unit Dapur SPPG Sukamukti",
-      headName: "Kepala SPPG Sukamukti",
-      nutritionistName: "Ahli Gizi SPPG Sukamukti",
-      letterheadNote: "Satuan Pelayanan Pemenuhan Gizi — SPPG Sukamukti",
+      address: "Unit Dapur SPPG Sukamukti 01",
+      headName: "PIC Dapur Sukamukti 01",
+      nutritionistName: "Ahli Gizi SPPG Sukamukti 01",
+      letterheadNote: "Satuan Pelayanan Pemenuhan Gizi — SPPG Sukamukti 01",
+    },
+    {
+      code: "SPPG-SNT-01",
+      finDapurId: "D005",
+      finKode: "SNT01",
+      name: "SPPG Santosa",
+      region: "Jawa Barat",
+      address: "Unit Dapur SPPG Santosa",
+      headName: "PIC Dapur Santosa",
+      nutritionistName: "Ahli Gizi SPPG Santosa",
+      letterheadNote: "Satuan Pelayanan Pemenuhan Gizi — SPPG Santosa",
     },
   ];
 
@@ -730,7 +749,7 @@ async function main() {
   for (const s of sppgData) {
     const saved = await prisma.sppg.upsert({
       where: { code: s.code },
-      update: {},
+      update: { finDapurId: s.finDapurId, finKode: s.finKode },
       create: s,
     });
     sppgMap.set(saved.code, saved);
@@ -741,6 +760,7 @@ async function main() {
     { code: "DPR-CIPEUJEUH-2", sppgCode: "SPPG-CPJ-02", name: "Dapur Cipeujeuh 2", address: "Unit Dapur SPPG Cipeujeuh 2", picName: "Koordinator Dapur Cipeujeuh 2", dailyCapacity: 2800 },
     { code: "DPR-MEKARSARI", sppgCode: "SPPG-MKS-01", name: "Dapur Mekarsari", address: "Unit Dapur SPPG Mekarsari", picName: "Koordinator Dapur Mekarsari", dailyCapacity: 2800 },
     { code: "DPR-SUKAMUKTI", sppgCode: "SPPG-SKM-01", name: "Dapur Sukamukti", address: "Unit Dapur SPPG Sukamukti", picName: "Koordinator Dapur Sukamukti", dailyCapacity: 2500 },
+    { code: "DPR-SANTOSA", sppgCode: "SPPG-SNT-01", name: "Dapur Santosa", address: "Unit Dapur SPPG Santosa", picName: "Koordinator Dapur Santosa", dailyCapacity: 2500 },
   ];
 
   const kitchenMap = new Map<string, { id: string; code: string; sppgId: string }>();
@@ -753,9 +773,9 @@ async function main() {
     });
     kitchenMap.set(saved.code, saved);
   }
-  console.log("✓ 4 SPPG & 4 Dapur Asli siap (Cipaku 2, Cipeujeuh 2, Mekarsari, Sukamukti)");
+  console.log("✓ 5 SPPG & 5 Dapur Asli siap (Cipeujeuh 02, Mekarsari 1, Sukamukti 01, Cipaku 02, Santosa)");
 
-  // 4. Seed RBAC Users untuk 4 SPPG Asli (password: password123)
+  // 4. Seed RBAC Users untuk Modul Gizi & Lintas Modul (password: password123)
   const passwordHash = await bcrypt.hash("password123", 10);
   const demoUsers: {
     email: string;
@@ -765,7 +785,7 @@ async function main() {
     kitchenCode?: string;
   }[] = [
     { email: "admin@appgizi.id", name: "Yusron — Admin Pusat", role: "ADMIN_PUSAT" },
-    { email: "kepala.cipaku@appgizi.id", name: "Kepala SPPG Cipaku 2", role: "KEPALA_SPPG", sppgCode: "SPPG-CPK-02" },
+    { email: "pic.cipaku@appgizi.id", name: "PIC Dapur Cipaku 2", role: "PIC_DAPUR", sppgCode: "SPPG-CPK-02" },
     { email: "ag.cipaku@appgizi.id", name: "Ahli Gizi Cipaku 2", role: "AHLI_GIZI", sppgCode: "SPPG-CPK-02" },
     { email: "ag.cipeujeuh@appgizi.id", name: "Ahli Gizi Cipeujeuh 2", role: "AHLI_GIZI", sppgCode: "SPPG-CPJ-02" },
     { email: "ag.mekarsari@appgizi.id", name: "Ahli Gizi Mekarsari", role: "AHLI_GIZI", sppgCode: "SPPG-MKS-01" },

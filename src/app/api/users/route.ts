@@ -7,7 +7,17 @@ const createUserSchema = z.object({
   name: z.string().min(2),
   email: z.string().email(),
   password: z.string().min(6),
-  role: z.enum(["ADMIN_PUSAT", "KEPALA_SPPG", "AHLI_GIZI", "OPERATOR_DAPUR", "AUDITOR"]),
+  role: z.enum([
+    "ADMIN_PUSAT",
+    "PIC_DAPUR",
+    "AHLI_GIZI",
+    "OPERATOR_DAPUR",
+    "AUDITOR",
+    "YAYASAN",
+    "AKUNTAN",
+    "ASLAP",
+    "ASISTEN_ADMIN",
+  ]),
   sppgId: z.string().nullable().optional(),
   kitchenId: z.string().nullable().optional(),
 });

@@ -1,17 +1,21 @@
 import { SignJWT, jwtVerify } from "jose";
 import { cookies } from "next/headers";
 import bcrypt from "bcryptjs";
+import crypto from "node:crypto";
 import type { UserRole } from "@prisma/client";
 
 export const SESSION_COOKIE_NAME = "appgizi_session";
 
 export interface SessionUser {
   userId: string;
+  legacyUserId: string | null;
+  username: string | null;
   name: string;
   email: string;
   role: UserRole;
   sppgId: string | null;
   sppgName: string | null;
+  finDapurId: string | null;
   kitchenId: string | null;
   kitchenName: string | null;
 }
@@ -22,12 +26,48 @@ function getSecretKey(): Uint8Array {
   return new TextEncoder().encode(secret);
 }
 
+// Kompatibel dengan hash password Apps Script Keuangan MBG (h1$<salt>$<sha256_300x_websafe>)
+const LEGACY_PW_PREFIX = "h1$";
+const LEGACY_PW_ROUNDS = 300;
+
+export function verifyLegacyFinPassword(plain: string, stored: string): boolean {
+  if (!stored) return false;
+  if (stored.startsWith(LEGACY_PW_PREFIX)) {
+    const parts = stored.split("$");
+    if (parts.length !== 3) return false;
+    const [, salt, expected] = parts;
+    const saltBuf = Buffer.from(salt, "utf8");
+    const pwBuf = Buffer.from(String(plain), "utf8");
+    let digest = crypto.createHash("sha256").update(Buffer.concat([saltBuf, pwBuf])).digest();
+    for (let i = 1; i < LEGACY_PW_ROUNDS; i++) {
+      digest = crypto.createHash("sha256").update(Buffer.concat([digest, saltBuf])).digest();
+    }
+    const actual = digest.toString("base64").replace(/\+/g, "-").replace(/\//g, "_");
+    const aBuf = Buffer.from(actual, "utf8");
+    const eBuf = Buffer.from(expected, "utf8");
+    if (aBuf.length !== eBuf.length) return false;
+    return crypto.timingSafeEqual(aBuf, eBuf);
+  }
+  return false;
+}
+
 export async function hashPassword(plain: string): Promise<string> {
   return bcrypt.hash(plain, 10);
 }
 
 export async function verifyPassword(plain: string, hash: string): Promise<boolean> {
-  return bcrypt.compare(plain, hash);
+  if (!hash) return false;
+  if (hash.startsWith("$2a$") || hash.startsWith("$2b$") || hash.startsWith("$2y$")) {
+    return bcrypt.compare(plain, hash);
+  }
+  if (hash.startsWith(LEGACY_PW_PREFIX)) {
+    return verifyLegacyFinPassword(plain, hash);
+  }
+  // Plaintext fallback (hanya jika masih ada akun lama belum ter-hash di sheet)
+  const aBuf = Buffer.from(String(plain), "utf8");
+  const bBuf = Buffer.from(String(hash), "utf8");
+  if (aBuf.length !== bBuf.length) return false;
+  return crypto.timingSafeEqual(aBuf, bBuf);
 }
 
 export async function signSessionToken(user: SessionUser): Promise<string> {
@@ -44,11 +84,14 @@ export async function verifySessionToken(token: string): Promise<SessionUser | n
     if (!payload.userId || !payload.role) return null;
     return {
       userId: String(payload.userId),
+      legacyUserId: payload.legacyUserId ? String(payload.legacyUserId) : null,
+      username: payload.username ? String(payload.username) : null,
       name: String(payload.name || ""),
       email: String(payload.email || ""),
       role: payload.role as UserRole,
       sppgId: payload.sppgId ? String(payload.sppgId) : null,
       sppgName: payload.sppgName ? String(payload.sppgName) : null,
+      finDapurId: payload.finDapurId ? String(payload.finDapurId) : null,
       kitchenId: payload.kitchenId ? String(payload.kitchenId) : null,
       kitchenName: payload.kitchenName ? String(payload.kitchenName) : null,
     };
@@ -81,7 +124,84 @@ export async function clearSessionCookie(): Promise<void> {
   cookieStore.delete(SESSION_COOKIE_NAME);
 }
 
-// RBAC Permission Helpers
+// ============================================================
+//  UNIFIED RBAC — 1 LINK, 1 ORANG 1 ROLE, AKSES MODUL TERPISAH
+// ============================================================
+
+export type LegacyFinRole = "admin" | "yayasan" | "pic" | "akuntan" | "aslap" | "asisten";
+
+export function canAccessGizi(role: UserRole | string): boolean {
+  return (
+    role === "ADMIN_PUSAT" ||
+    role === "PIC_DAPUR" ||
+    role === "AHLI_GIZI" ||
+    role === "OPERATOR_DAPUR" ||
+    role === "AUDITOR"
+  );
+}
+
+export function canAccessKeuangan(role: UserRole | string): boolean {
+  return (
+    role === "ADMIN_PUSAT" ||
+    role === "PIC_DAPUR" ||
+    role === "AUDITOR" ||
+    role === "YAYASAN" ||
+    role === "AKUNTAN" ||
+    role === "ASLAP" ||
+    role === "ASISTEN_ADMIN"
+  );
+}
+
+export function isKeuanganOnlyRole(role: UserRole | string): boolean {
+  return canAccessKeuangan(role) && !canAccessGizi(role);
+}
+
+export function getDefaultLandingPath(role: UserRole | string): string {
+  if (isKeuanganOnlyRole(role)) {
+    return "/keuangan";
+  }
+  return "/";
+}
+
+export function toFinRole(role: UserRole | string): LegacyFinRole | null {
+  switch (role) {
+    case "ADMIN_PUSAT":
+      return "admin";
+    case "PIC_DAPUR":
+      return "pic";
+    case "YAYASAN":
+    case "AUDITOR":
+      return "yayasan";
+    case "AKUNTAN":
+      return "akuntan";
+    case "ASLAP":
+      return "aslap";
+    case "ASISTEN_ADMIN":
+      return "asisten";
+    default:
+      return null;
+  }
+}
+
+export function fromFinRole(finRole: string): UserRole {
+  switch (String(finRole || "").trim().toLowerCase()) {
+    case "admin":
+      return "ADMIN_PUSAT";
+    case "pic":
+      return "PIC_DAPUR";
+    case "yayasan":
+      return "YAYASAN";
+    case "akuntan":
+      return "AKUNTAN";
+    case "aslap":
+      return "ASLAP";
+    case "asisten":
+      return "ASISTEN_ADMIN";
+    default:
+      return "AKUNTAN";
+  }
+}
+
 export function isCenterLevel(role: UserRole): boolean {
   return role === "ADMIN_PUSAT" || role === "AUDITOR";
 }
@@ -91,20 +211,20 @@ export function canManageOrganizations(role: UserRole): boolean {
 }
 
 export function canManageFoodAndRecipes(role: UserRole): boolean {
-  return role === "ADMIN_PUSAT" || role === "KEPALA_SPPG" || role === "AHLI_GIZI";
+  return role === "ADMIN_PUSAT" || role === "PIC_DAPUR" || role === "AHLI_GIZI";
 }
 
 export function canCreateKitchenLogs(role: UserRole): boolean {
   return (
     role === "ADMIN_PUSAT" ||
-    role === "KEPALA_SPPG" ||
+    role === "PIC_DAPUR" ||
     role === "AHLI_GIZI" ||
     role === "OPERATOR_DAPUR"
   );
 }
 
 export function canVerifyKitchenLogs(role: UserRole): boolean {
-  return role === "ADMIN_PUSAT" || role === "KEPALA_SPPG" || role === "AHLI_GIZI";
+  return role === "ADMIN_PUSAT" || role === "PIC_DAPUR" || role === "AHLI_GIZI";
 }
 
 export function canEditOrDeleteVerifiedLogs(role: UserRole): boolean {

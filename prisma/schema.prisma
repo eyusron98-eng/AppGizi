@@ -9,10 +9,14 @@ datasource db {
 
 enum UserRole {
   ADMIN_PUSAT
-  KEPALA_SPPG
+  PIC_DAPUR
   AHLI_GIZI
   OPERATOR_DAPUR
   AUDITOR
+  YAYASAN
+  AKUNTAN
+  ASLAP
+  ASISTEN_ADMIN
 }
 
 enum FoodSource {
@@ -94,6 +98,8 @@ enum PeriodType {
 model Sppg {
   id               String   @id @default(cuid())
   code             String   @unique
+  finDapurId       String?  @unique
+  finKode          String?
   name             String
   region           String
   address          String
@@ -135,6 +141,8 @@ model Kitchen {
 
 model User {
   id           String   @id @default(cuid())
+  legacyUserId String?  @unique
+  username     String?  @unique
   name         String
   email        String   @unique
   passwordHash String
@@ -421,4 +429,322 @@ model PeriodReport {
   createdBy User @relation(fields: [createdById], references: [id], onDelete: Restrict)
 
   @@index([sppgId, startDate, endDate])
+}
+
+// ============================================================
+//  MODUL KEUANGAN MBG (PostgreSQL — Indexed, High-Performance)
+// ============================================================
+
+model FinPeriode {
+  id             String  @id
+  dapurId        String
+  periodeNo      Int
+  tanggalMulai   String
+  tanggalAkhir   String
+  penerima       Int     @default(0)
+  saldoVaAwal    Float   @default(0)
+  saldoPettyAwal Float   @default(0)
+  status         String  @default("AKTIF")
+  createdAt      String  @default("")
+  createdBy      String  @default("")
+  updatedAt      String  @default("")
+  updatedBy      String  @default("")
+
+  @@index([dapurId, status])
+  @@index([dapurId, periodeNo])
+}
+
+model FinPettyTopup {
+  id         String @id
+  dapurId    String
+  periodeId  String
+  tanggal    String
+  jumlah     Float  @default(0)
+  keterangan String @default("")
+  createdAt  String @default("")
+  createdBy  String @default("")
+
+  @@index([dapurId, periodeId])
+  @@index([dapurId, tanggal])
+}
+
+model FinVATopup {
+  id         String @id
+  dapurId    String
+  periodeId  String
+  tanggal    String
+  jumlah     Float  @default(0)
+  keterangan String @default("")
+  createdAt  String @default("")
+  createdBy  String @default("")
+  noSp2d     String @default("")
+  noKuitansi String @default("")
+  buktiUrl   String @default("")
+
+  @@index([dapurId, periodeId])
+  @@index([dapurId, tanggal])
+}
+
+model FinTransaksi {
+  id              String @id
+  seq             Int    @default(autoincrement())
+  dapurId         String
+  tanggal         String
+  noBukti         String @default("")
+  jenis           String
+  kategori        String
+  uraian          String
+  sumber          String
+  riil            Float  @default(0)
+  unriil          Float  @default(0)
+  buktiUrl        String @default("")
+  createdAt       String @default("")
+  createdBy       String @default("")
+  periodeId       String @default("")
+  pengajuanItemId String @default("")
+
+  @@index([dapurId, periodeId])
+  @@index([dapurId, tanggal])
+  @@index([periodeId])
+  @@index([pengajuanItemId])
+}
+
+model FinPengajuan {
+  id        String  @id
+  seq       Int     @default(autoincrement())
+  nomor     String
+  dapurId   String
+  periodeId String
+  tanggal   String
+  status    String  @default("MENUNGGU")
+  requestId String? @unique
+  createdAt String  @default("")
+  createdBy String  @default("")
+  decidedAt String  @default("")
+  decidedBy String  @default("")
+
+  @@index([dapurId, periodeId])
+  @@index([dapurId, tanggal])
+  @@index([status])
+}
+
+model FinPengajuanItem {
+  id           String  @id
+  pengajuanId  String
+  dapurId      String
+  periodeId    String
+  urut         Int     @default(1)
+  jenis        String
+  kategori     String
+  uraian       String
+  nominal      Float   @default(0)
+  penerimaId   String  @default("")
+  penerimaNama String  @default("")
+  bank         String  @default("")
+  noRek        String  @default("")
+  susulan      Boolean @default(false)
+  status       String  @default("DIAJUKAN")
+  catatan      String  @default("")
+  putaran      Int     @default(1)
+  decidedAt    String  @default("")
+  decidedBy    String  @default("")
+  transaksiId  String  @default("")
+  createdAt    String  @default("")
+  updatedAt    String  @default("")
+  rincianBahan String  @default("")
+  notaUrl      String  @default("")
+  notaNo       String  @default("")
+  rencanaRiil  Float   @default(0)
+  biayaAdmin   Float   @default(0)
+
+  @@index([pengajuanId])
+  @@index([dapurId, periodeId, status])
+  @@index([dapurId, status])
+  @@index([transaksiId])
+}
+
+model FinPerubahanTx {
+  id          String @id
+  transaksiId String
+  dapurId     String
+  periodeId   String
+  aksi        String
+  dataLama    String @default("{}")
+  dataBaru    String @default("{}")
+  alasan      String @default("")
+  status      String @default("MENUNGGU")
+  requestedAt String @default("")
+  requestedBy String @default("")
+  decidedAt   String @default("")
+  decidedBy   String @default("")
+  catatan     String @default("")
+
+  @@index([dapurId, status])
+  @@index([transaksiId])
+}
+
+model FinPenerima {
+  id        String  @id
+  nama      String
+  bank      String  @default("")
+  noRek     String  @default("")
+  aktif     Boolean @default(true)
+  createdAt String  @default("")
+  createdBy String  @default("")
+  updatedAt String  @default("")
+  updatedBy String  @default("")
+
+  @@index([aktif, nama])
+}
+
+model FinDataPenerima {
+  id        String  @id
+  dapurId   String
+  jenis     String
+  nama      String
+  jabatan   String  @default("")
+  lembaga   String  @default("")
+  pm        Int     @default(0)
+  nominal   Float   @default(0)
+  metode    String  @default("")
+  aktif     Boolean @default(true)
+  updatedAt String  @default("")
+  updatedBy String  @default("")
+
+  @@index([dapurId, jenis, aktif])
+}
+
+model FinIdentitasLPDH {
+  dapurId      String @id
+  idSppg       String @default("")
+  desa         String @default("")
+  kecamatan    String @default("")
+  kabupaten    String @default("")
+  provinsi     String @default("")
+  yayasan      String @default("")
+  noVa         String @default("")
+  bank         String @default("")
+  pengawasNama String @default("")
+  pengawasNik  String @default("")
+  kepalaNama   String @default("")
+  kepalaNip    String @default("")
+  wakilNama    String @default("")
+  wakilNik     String @default("")
+  bastFolder   String @default("")
+  updatedAt    String @default("")
+  updatedBy    String @default("")
+}
+
+model FinLPDHHarian {
+  id        String @id @default(cuid())
+  dapurId   String
+  tanggal   String
+  dataJson  String @default("{}")
+  updatedAt String @default("")
+  updatedBy String @default("")
+
+  @@unique([dapurId, tanggal])
+  @@index([dapurId, tanggal])
+}
+
+model FinLPDHSaldo {
+  id         String @id @default(cuid())
+  dapurId    String
+  tanggal    String
+  saldoVa    Float  @default(0)
+  penjelasan String @default("")
+  updatedAt  String @default("")
+  updatedBy  String @default("")
+
+  @@unique([dapurId, tanggal])
+  @@index([dapurId, tanggal])
+}
+
+model FinRelawanBayar {
+  transaksiId String @id
+  dapurId     String
+  dataJson    String @default("[]")
+  updatedAt   String @default("")
+  updatedBy   String @default("")
+
+  @@index([dapurId])
+}
+
+model FinInsentifBayar {
+  transaksiId String @id
+  dapurId     String
+  dataJson    String @default("{}")
+  updatedAt   String @default("")
+  updatedBy   String @default("")
+
+  @@index([dapurId])
+}
+
+model FinRencanaOps {
+  id        String @id @default(cuid())
+  dapurId   String
+  periodeId String
+  dataJson  String @default("{}")
+  updatedAt String @default("")
+  updatedBy String @default("")
+
+  @@unique([dapurId, periodeId])
+  @@index([dapurId, periodeId])
+}
+
+model FinKwitansiHarian {
+  id         String @id
+  dapurId    String
+  tanggal    String
+  penerimaId String @default("")
+  jenis      String
+  nomor      String @default("")
+  seq        Int    @default(0)
+  nama       String
+  jabatan    String @default("")
+  lembaga    String @default("")
+  pm         Int    @default(0)
+  nominal    Float  @default(0)
+  keterangan String @default("")
+  updatedAt  String @default("")
+  updatedBy  String @default("")
+  pengganti  String @default("")
+  parafBy    String @default("")
+
+  @@index([dapurId, tanggal, jenis])
+  @@index([dapurId, jenis, seq])
+}
+
+model FinKwitansiFile {
+  id        String @id @default(cuid())
+  dapurId   String
+  tanggal   String
+  jenis     String
+  url       String @default("")
+  fileId    String @default("")
+  updatedAt String @default("")
+  updatedBy String @default("")
+  sig       String @default("")
+
+  @@unique([dapurId, tanggal, jenis])
+}
+
+model FinAsset {
+  key         String @id
+  driveFileId String @default("")
+  mimeType    String @default("image/png")
+  dataUrl     String @default("")
+  updatedAt   String @default("")
+  updatedBy   String @default("")
+}
+
+model FinAuditLog {
+  id        Int    @id @default(autoincrement())
+  timestamp String
+  userId    String
+  action    String
+  reference String @default("")
+
+  @@index([timestamp])
+  @@index([userId])
 }

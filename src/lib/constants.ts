@@ -1,9 +1,13 @@
 export const ROLE_LABELS: Record<string, string> = {
   ADMIN_PUSAT: "Admin Pusat",
-  KEPALA_SPPG: "Kepala SPPG",
+  PIC_DAPUR: "PIC Dapur",
   AHLI_GIZI: "Ahli Gizi SPPG",
   OPERATOR_DAPUR: "Operator Dapur",
   AUDITOR: "Auditor / Viewer",
+  YAYASAN: "Yayasan",
+  AKUNTAN: "Akuntan SPPG",
+  ASLAP: "Asisten Lapangan (Aslap)",
+  ASISTEN_ADMIN: "Asisten Admin",
 };
 
 export const FOOD_SOURCE_LABELS: Record<string, string> = {

@@ -436,7 +436,7 @@ export default function KitchenLogsPage() {
     }
   }
 
-  const canVerify = ["ADMIN_PUSAT", "KEPALA_SPPG", "AHLI_GIZI"].includes(userRole);
+  const canVerify = ["ADMIN_PUSAT", "PIC_DAPUR", "AHLI_GIZI"].includes(userRole);
   const canEditDeleteVerified = userRole === "ADMIN_PUSAT" || userRole === "AHLI_GIZI";
   const canCreate = userRole !== "AUDITOR";
 

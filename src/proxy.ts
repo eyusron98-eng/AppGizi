@@ -4,6 +4,17 @@ import { jwtVerify } from "jose";
 
 const SESSION_COOKIE_NAME = "appgizi_session";
 
+const GIZI_ROLES = new Set(["ADMIN_PUSAT", "PIC_DAPUR", "AHLI_GIZI", "OPERATOR_DAPUR", "AUDITOR"]);
+const KEUANGAN_ROLES = new Set([
+  "ADMIN_PUSAT",
+  "PIC_DAPUR",
+  "AUDITOR",
+  "YAYASAN",
+  "AKUNTAN",
+  "ASLAP",
+  "ASISTEN_ADMIN",
+]);
+
 function getSecretKey(): Uint8Array {
   const secret =
     process.env.JWT_SECRET || "appgizi-sppg-fallback-dev-secret-change-me";
@@ -18,7 +29,8 @@ export async function proxy(request: NextRequest) {
     pathname.startsWith("/login") ||
     pathname.startsWith("/api/auth") ||
     pathname.startsWith("/manifest.json") ||
-    pathname.startsWith("/icon")
+    pathname.startsWith("/icon") ||
+    pathname.startsWith("/templates/")
   ) {
     return NextResponse.next();
   }
@@ -27,7 +39,10 @@ export async function proxy(request: NextRequest) {
 
   if (!token) {
     if (pathname.startsWith("/api/")) {
-      return NextResponse.json({ error: "Sesi tidak ditemukan. Silakan login kembali." }, { status: 401 });
+      return NextResponse.json(
+        { error: "Sesi tidak ditemukan. Silakan login kembali." },
+        { status: 401 }
+      );
     }
     const loginUrl = new URL("/login", request.url);
     loginUrl.searchParams.set("next", pathname);
@@ -35,11 +50,36 @@ export async function proxy(request: NextRequest) {
   }
 
   try {
-    await jwtVerify(token, getSecretKey());
+    const { payload } = await jwtVerify(token, getSecretKey());
+    const role = String(payload.role || "");
+    const allowGizi = GIZI_ROLES.has(role);
+    const allowKeuangan = KEUANGAN_ROLES.has(role);
+
+    const isKeuanganPage = pathname === "/keuangan" || pathname.startsWith("/keuangan/");
+    const isKeuanganApi = pathname === "/api/keuangan" || pathname.startsWith("/api/keuangan/");
+    const isSharedApi = pathname.startsWith("/api/auth");
+
+    if (isKeuanganApi && !allowKeuangan) {
+      return NextResponse.json({ ok: false, error: "Akses modul Keuangan ditolak untuk peran Anda." }, { status: 403 });
+    }
+    if (isKeuanganPage && !allowKeuangan) {
+      return NextResponse.redirect(new URL("/", request.url));
+    }
+
+    if (!isKeuanganApi && !isSharedApi && pathname.startsWith("/api/") && !allowGizi) {
+      return NextResponse.json({ error: "Akses modul Gizi ditolak untuk peran Anda." }, { status: 403 });
+    }
+    if (!isKeuanganPage && !pathname.startsWith("/api/") && !allowGizi && allowKeuangan) {
+      return NextResponse.redirect(new URL("/keuangan", request.url));
+    }
+
     return NextResponse.next();
   } catch {
     if (pathname.startsWith("/api/")) {
-      return NextResponse.json({ error: "Sesi kedaluwarsa. Silakan login kembali." }, { status: 401 });
+      return NextResponse.json(
+        { error: "Sesi kedaluwarsa. Silakan login kembali." },
+        { status: 401 }
+      );
     }
     const response = NextResponse.redirect(new URL("/login", request.url));
     response.cookies.delete(SESSION_COOKIE_NAME);
@@ -49,6 +89,6 @@ export async function proxy(request: NextRequest) {
 
 export const config = {
   matcher: [
-    "/((?!_next/static|_next/image|favicon.ico|.*\\.(?:svg|png|jpg|jpeg|gif|webp|ico)$).*)",
+    "/((?!_next/static|_next/image|favicon.ico|.*\\.(?:svg|png|jpg|jpeg|gif|webp|ico|xlsx)$).*)",
   ],
 };

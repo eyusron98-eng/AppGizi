@@ -1,0 +1,163 @@
+import { prisma } from "@/lib/prisma";
+import type { SessionUser, LegacyFinRole } from "@/lib/auth";
+import { toFinRole } from "@/lib/auth";
+import { PERAN_SEBAGAI, normNB, nowTimestamp, todayStr } from "./constants";
+
+export interface FinActor {
+  /** Legacy-compatible user ID (U001, U003, ... or cuid) used in created_by / TTD keys */
+  id: string;
+  /** Real Prisma User.id */
+  prismaUserId: string;
+  username: string;
+  nama: string;
+  role: LegacyFinRole;
+  realRole: string;
+  dapur: string;
+  sebagai: boolean;
+  readonly: boolean;
+}
+
+export interface FinResult<T = unknown> {
+  ok: boolean;
+  data?: T;
+  error?: string;
+}
+
+export type FinParams = Record<string, unknown>;
+
+export function resolveFinActor(session: SessionUser, params: FinParams): FinActor | null {
+  const finRole = toFinRole(session.role);
+  if (!finRole) return null;
+
+  const base: FinActor = {
+    id: session.legacyUserId || session.userId,
+    prismaUserId: session.userId,
+    username: session.username || session.email,
+    nama: session.name,
+    role: finRole,
+    realRole: session.role,
+    dapur: session.finDapurId || "",
+    sebagai: false,
+    readonly: session.role === "AUDITOR",
+  };
+
+  // Mode Uji Admin ("Bertindak sebagai"): hanya ADMIN_PUSAT asli yang bisa
+  const sebagai = String(params.sebagai || "");
+  if (session.role === "ADMIN_PUSAT" && sebagai && PERAN_SEBAGAI.includes(sebagai)) {
+    const perluDapur = sebagai === "akuntan" || sebagai === "pic" || sebagai === "aslap";
+    const dapur = perluDapur ? String(params.sebagai_dapur || "") : "";
+    if (!perluDapur || dapur) {
+      return {
+        ...base,
+        role: sebagai as LegacyFinRole,
+        dapur,
+        sebagai: true,
+      };
+    }
+  }
+
+  return base;
+}
+
+export async function logFinActivity(userId: string, action: string, reference = ""): Promise<void> {
+  try {
+    await prisma.finAuditLog.create({
+      data: {
+        timestamp: nowTimestamp(),
+        userId: userId || "",
+        action,
+        reference: reference || "",
+      },
+    });
+  } catch {
+    // non-fatal
+  }
+}
+
+export async function listDapurRows() {
+  const sppgs = await prisma.sppg.findMany({
+    where: { finDapurId: { not: null } },
+    orderBy: { finDapurId: "asc" },
+  });
+  return sppgs.map((s) => ({
+    id: s.finDapurId!,
+    sppgId: s.id,
+    nama: s.name,
+    alamat: s.address || "",
+    kode: s.finKode || s.finDapurId!,
+    telepon: s.phone || "",
+    email: s.email || "",
+  }));
+}
+
+export async function getUserDisplayMaps() {
+  const users = await prisma.user.findMany({
+    select: { id: true, legacyUserId: true, name: true, role: true, isActive: true, sppg: { select: { finDapurId: true } } },
+  });
+  const names: Record<string, string> = {};
+  const roles: Record<string, string> = {};
+  const list: { id: string; nama: string; role: string; dapur: string; aktif: boolean }[] = [];
+
+  for (const u of users) {
+    const finRole = toFinRole(u.role) || u.role.toLowerCase();
+    const fid = u.legacyUserId || u.id;
+    names[fid] = u.name;
+    names[u.id] = u.name;
+    roles[fid] = finRole;
+    roles[u.id] = finRole;
+    list.push({
+      id: fid,
+      nama: u.name,
+      role: finRole,
+      dapur: u.sppg?.finDapurId || "",
+      aktif: u.isActive,
+    });
+  }
+  return { names, roles, list };
+}
+
+export async function findActiveDapurUser(
+  dapurId: string,
+  finRole: LegacyFinRole
+): Promise<{ id: string; nama: string } | null> {
+  const { list } = await getUserDisplayMaps();
+  const hit = list.find((u) => u.role === finRole && u.dapur === dapurId && u.aktif);
+  return hit ? { id: hit.id, nama: hit.nama } : null;
+}
+
+export async function siapkanNoBuktiDb(
+  raw: unknown,
+  dapurId: string,
+  tanggal: string,
+  kecualiId?: string | null
+): Promise<{ value?: string; otomatis?: boolean; error?: string }> {
+  const s = String(raw == null ? "" : raw).trim();
+  const existing = await prisma.finTransaksi.findMany({
+    select: { id: true, noBukti: true },
+  });
+  const dipakai = new Set<string>();
+  for (const t of existing) {
+    if (t.id !== kecualiId && t.noBukti) dipakai.add(normNB(t.noBukti));
+  }
+
+  if (s === "") {
+    const dapurs = await listDapurRows();
+    const d = dapurs.find((x) => x.id === dapurId);
+    const awalan = `${d?.kode || dapurId || "SPPG"}-${String(tanggal || todayStr()).substring(0, 10).replace(/-/g, "")}-`;
+    for (let n = 1; n < 10000; n++) {
+      const c = awalan + String(n).padStart(3, "0");
+      if (!dipakai.has(normNB(c))) return { value: c, otomatis: true };
+    }
+  }
+  if (/^[\s\-\u2013\u2014_.\/]*$/.test(s)) {
+    return {
+      error: `Nomor bukti tidak boleh "${s}". Kosongkan bila nota tidak bernomor — aplikasi membuatkan nomor unik.`,
+    };
+  }
+  if (dipakai.has(normNB(s))) {
+    return {
+      error: `Nomor bukti "${s}" sudah dipakai transaksi lain. Bila notanya memang berbeda (mis. dari toko lain), tambahkan kode toko, cth. ${s}-TOKOA.`,
+    };
+  }
+  return { value: s };
+}

@@ -1,10 +1,11 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
-import { setSessionCookie, verifyPassword } from "@/lib/auth";
+import { getDefaultLandingPath, setSessionCookie, verifyPassword } from "@/lib/auth";
 
 const loginSchema = z.object({
-  email: z.string().email("Format email tidak valid"),
+  identifier: z.string().min(1, "Email atau username wajib diisi").optional(),
+  email: z.string().min(1, "Email atau username wajib diisi").optional(),
   password: z.string().min(4, "Kata sandi minimal 4 karakter"),
 });
 
@@ -19,17 +20,24 @@ export async function POST(request: Request) {
       );
     }
 
-    const user = await prisma.user.findUnique({
-      where: { email: parsed.data.email.toLowerCase().trim() },
+    const rawId = (parsed.data.identifier || parsed.data.email || "").trim().toLowerCase();
+    if (!rawId) {
+      return NextResponse.json({ error: "Email atau username wajib diisi" }, { status: 400 });
+    }
+
+    const user = await prisma.user.findFirst({
+      where: {
+        OR: [{ email: rawId }, { username: rawId }],
+      },
       include: {
-        sppg: { select: { id: true, name: true } },
+        sppg: { select: { id: true, name: true, finDapurId: true } },
         kitchen: { select: { id: true, name: true } },
       },
     });
 
     if (!user || !user.isActive) {
       return NextResponse.json(
-        { error: "Email atau kata sandi salah" },
+        { error: "Email/username atau kata sandi salah" },
         { status: 401 }
       );
     }
@@ -37,24 +45,30 @@ export async function POST(request: Request) {
     const valid = await verifyPassword(parsed.data.password, user.passwordHash);
     if (!valid) {
       return NextResponse.json(
-        { error: "Email atau kata sandi salah" },
+        { error: "Email/username atau kata sandi salah" },
         { status: 401 }
       );
     }
 
     const sessionUser = {
       userId: user.id,
+      legacyUserId: user.legacyUserId ?? null,
+      username: user.username ?? null,
       name: user.name,
       email: user.email,
       role: user.role,
       sppgId: user.sppgId,
       sppgName: user.sppg?.name ?? null,
+      finDapurId: user.sppg?.finDapurId ?? null,
       kitchenId: user.kitchenId,
       kitchenName: user.kitchen?.name ?? null,
     };
 
     await setSessionCookie(sessionUser);
-    return NextResponse.json({ user: sessionUser });
+    return NextResponse.json({
+      user: sessionUser,
+      landingPath: getDefaultLandingPath(user.role),
+    });
   } catch (error) {
     console.error("Login error:", error);
     return NextResponse.json({ error: "Gagal memproses login" }, { status: 500 });
