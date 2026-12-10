@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import ExcelJS from "exceljs";
 import { prisma } from "@/lib/prisma";
-import { canCreateKitchenLogs, canManageFoodAndRecipes, canManageOrganizations, getSessionUser } from "@/lib/auth";
+import { getSessionUser } from "@/lib/auth";
 import { extractCellText, parseExcelDate, parseNumericCell, type SyncEntityType } from "@/lib/excel-sync";
 import { evaluateAkgCompliance, type MealTime } from "@/lib/nutrition-engine";
 import type { FoodCategory, FoodSource } from "@prisma/client";
@@ -16,6 +16,9 @@ const VALID_SOURCES = new Set<string>(["TKPI", "DKBM", "CUSTOM_ING", "FATSECRET"
 export async function POST(request: Request) {
   const user = await getSessionUser();
   if (!user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  if (user.role !== "ADMIN_PUSAT") {
+    return NextResponse.json({ error: "Sinkronisasi Excel hanya dapat diakses oleh Admin Pusat" }, { status: 403 });
+  }
 
   try {
     const formData = await request.formData();
@@ -27,16 +30,6 @@ export async function POST(request: Request) {
 
     if (!file || !mappingRaw) {
       return NextResponse.json({ error: "File Excel dan pemetaan kolom wajib diisi" }, { status: 400 });
-    }
-
-    if (entityType === "foods" && !canManageFoodAndRecipes(user.role)) {
-      return NextResponse.json({ error: "Role Anda tidak memiliki izin sinkronisasi Master Bahan" }, { status: 403 });
-    }
-    if (entityType === "organizations" && !canManageOrganizations(user.role)) {
-      return NextResponse.json({ error: "Role Anda tidak memiliki izin sinkronisasi SPPG & Dapur" }, { status: 403 });
-    }
-    if (entityType === "kitchen_logs" && !canCreateKitchenLogs(user.role)) {
-      return NextResponse.json({ error: "Role Anda tidak memiliki izin sinkronisasi Catatan Dapur" }, { status: 403 });
     }
 
     const mapping = JSON.parse(mappingRaw) as Record<string, string>;

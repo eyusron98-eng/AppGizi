@@ -1505,7 +1505,7 @@ export default function DriveSyncPage() {
                             )}
                           </div>
                           <div className="text-[11px] text-[#52635b]">
-                            {r.menuGroup} • Sheet: <span className="font-num">{r.besarPrediksi} / {r.kecilPrediksi} {r.satuanRaw}</span>
+                            {r.menuGroup} • Safety stock: <span className="font-num font-semibold text-[#14211b]">{r.besarSafety || r.besarPrediksi} / {r.kecilSafety || r.kecilPrediksi} {r.satuanRaw}</span>
                           </div>
                           {r.agNote && (
                             <div className="mt-0.5 text-[10px] text-amber-800 flex items-center gap-1">

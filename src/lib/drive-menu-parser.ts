@@ -626,7 +626,11 @@ export function parseKitchenMenuSheet(params: {
     const hargaPorsiBesar = Math.round(parseNum(r[13]));
     const hargaPorsiKecil = Math.round(parseNum(r[14]));
 
-    if (besarPrediksi <= 0 && kecilPrediksi <= 0) {
+    // Gunakan kolom Safety stock sebagai basis perhitungan gizi (fallback ke Prediksi jika kolom Safety stock kosong)
+    const besarQty = besarSafety > 0 ? besarSafety : besarPrediksi;
+    const kecilQty = kecilSafety > 0 ? kecilSafety : kecilPrediksi;
+
+    if (besarQty <= 0 && kecilQty <= 0) {
       skippedRows.push({ rowNumber: i + 1, bahan, reason: "Gramasi 0 / stok sudah tersedia" });
       continue;
     }
@@ -638,10 +642,10 @@ export function parseKitchenMenuSheet(params: {
     }
 
     const { isSeasoning, isMandatorySeasoning } = classifySeasoning(kategori, bahan);
-    const m = matchSheetIngredientToFood(bahan, satuan, besarPrediksi, kecilPrediksi, foods);
+    const m = matchSheetIngredientToFood(bahan, satuan, besarQty, kecilQty, foods);
 
     // Rempah mikro tak terpetakan (<2g seperti daun salam/daun jeruk/serai) dilewati agar tabel tetap ringkas
-    if (!m.matched && isSeasoning && besarPrediksi <= 2 && kecilPrediksi <= 2) {
+    if (!m.matched && isSeasoning && besarQty <= 2 && kecilQty <= 2) {
       skippedRows.push({ rowNumber: i + 1, bahan, reason: "Rempah mikro tanpa kalori (<2g)" });
       continue;
     }

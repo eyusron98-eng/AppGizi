@@ -156,9 +156,12 @@ describe("Drive Kitchen Menu Parser", () => {
     assert.equal(regular.length, 4); // Beras, Ayam Potong, Tahu (pcs->50g), Minyak (25% serapan)
     assert.equal(allergy.length, 1); // Kentang Frozen ditandai KHUSUS_ALERGI
     assert.equal(regular[0].matchedFoodId, "f-beras");
+    assert.equal(regular[0].gramsBesar, 69.3); // pakai Safety stock (69.3), bukan Prediksi (66.0)
+    assert.equal(regular[0].gramsKecil, 58.5); // pakai Safety stock (58.5), bukan Prediksi (55.7)
     assert.equal(regular[1].suggestedInputMode, "BERAT_KOTOR"); // Ayam potong BDD 58%
+    assert.equal(regular[1].gramsBesar, 102.6); // Safety stock Ayam Potong
     assert.equal(regular[2].gramsBesar, 50); // 1 pcs Tahu -> 50g
-    assert.equal(regular[3].gramsBesar, 7); // 28ml * 25% = 7g serapan minyak
+    assert.equal(regular[3].gramsBesar, 7.4); // Safety stock 29.4ml * 25% = 7.4g serapan minyak
     assert.equal(regular[3].isMandatorySeasoning, true);
   });
 
@@ -184,5 +187,7 @@ describe("Drive Kitchen Menu Parser", () => {
     assert.equal(res.porsiKecil.totalPorsi, 643);
     assert.equal(res.porsiBesar.totalPorsi, 1178);
     assert.equal(res.ingredients.length, 2);
+    assert.equal(res.ingredients[0].gramsBesar, 79); // Safety stock
+    assert.equal(res.ingredients[0].gramsKecil, 63); // Safety stock
   });
 });

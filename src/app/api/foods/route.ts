@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
-import { canManageFoodAndRecipes, getSessionUser } from "@/lib/auth";
+import { getSessionUser } from "@/lib/auth";
 import type { FoodCategory, FoodSource } from "@prisma/client";
 
 const createFoodSchema = z.object({
@@ -83,8 +83,8 @@ export async function GET(request: Request) {
 export async function POST(request: Request) {
   const user = await getSessionUser();
   if (!user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-  if (!canManageFoodAndRecipes(user.role)) {
-    return NextResponse.json({ error: "Hanya Admin Pusat, Kepala SPPG, atau Ahli Gizi yang dapat menambah bahan" }, { status: 403 });
+  if (user.role !== "ADMIN_PUSAT") {
+    return NextResponse.json({ error: "Pengelolaan Database TKPI / DKBM hanya dapat dilakukan oleh Admin Pusat" }, { status: 403 });
   }
 
   try {

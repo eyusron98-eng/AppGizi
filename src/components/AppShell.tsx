@@ -17,19 +17,28 @@ import {
   Menu,
   X,
   ShieldCheck,
+  UserCog,
+  CheckCircle2,
+  AlertCircle,
 } from "lucide-react";
 import { ROLE_LABELS } from "@/lib/constants";
 import type { SessionUser } from "@/lib/auth";
 
-const NAV_ITEMS = [
+const NAV_ITEMS: {
+  href: string;
+  label: string;
+  icon: React.ComponentType<{ className?: string }>;
+  id: string;
+  adminOnly?: boolean;
+}[] = [
   { href: "/", label: "Dashboard Analitik", icon: LayoutDashboard, id: "nav-dashboard" },
   { href: "/drive-sync", label: "Menu Drive & Konfirmasi AG", icon: FolderSync, id: "nav-drive-sync" },
   { href: "/calculator", label: "Kalkulator Gizi & Resep", icon: Calculator, id: "nav-calculator" },
   { href: "/kitchen-logs", label: "Pencatatan Dapur", icon: ChefHat, id: "nav-kitchen-logs" },
   { href: "/menu-cycles", label: "Siklus Menu MBG", icon: CalendarRange, id: "nav-menu-cycles" },
-  { href: "/foods", label: "Database TKPI / DKBM", icon: Database, id: "nav-foods" },
-  { href: "/excel-sync", label: "Sinkronisasi Excel", icon: ArrowLeftRight, id: "nav-excel-sync" },
-  { href: "/reports", label: "Laporan Periodik SPPG", icon: FileSpreadsheet, id: "nav-reports" },
+  { href: "/foods", label: "Database TKPI / DKBM", icon: Database, id: "nav-foods", adminOnly: true },
+  { href: "/excel-sync", label: "Sinkronisasi Excel", icon: ArrowLeftRight, id: "nav-excel-sync", adminOnly: true },
+  { href: "/reports", label: "Handbook & Laporan SPPG", icon: FileSpreadsheet, id: "nav-reports" },
   { href: "/organizations", label: "SPPG, Dapur & Pengguna", icon: Building2, id: "nav-organizations" },
 ];
 
@@ -49,6 +58,15 @@ export function AppShell({
   const [user, setUser] = useState<SessionUser | null>(null);
   const [mobileOpen, setMobileOpen] = useState(false);
 
+  // Account Settings modal state (Ganti Nama & Password untuk semua akun)
+  const [showProfileModal, setShowProfileModal] = useState(false);
+  const [profileName, setProfileName] = useState("");
+  const [currentPassword, setCurrentPassword] = useState("");
+  const [newPassword, setNewPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
+  const [savingProfile, setSavingProfile] = useState(false);
+  const [profileFeedback, setProfileFeedback] = useState<{ type: "ok" | "err"; text: string } | null>(null);
+
   useEffect(() => {
     fetch("/api/auth/me")
       .then((res) => (res.ok ? res.json() : null))
@@ -58,11 +76,73 @@ export function AppShell({
       .catch(() => {});
   }, []);
 
+  function openProfileModal() {
+    if (!user) return;
+    setProfileName(user.name);
+    setCurrentPassword("");
+    setNewPassword("");
+    setConfirmPassword("");
+    setProfileFeedback(null);
+    setShowProfileModal(true);
+  }
+
+  async function handleSaveProfile(e: React.FormEvent) {
+    e.preventDefault();
+    setProfileFeedback(null);
+
+    if (profileName.trim().length < 2) {
+      setProfileFeedback({ type: "err", text: "Nama minimal 2 karakter." });
+      return;
+    }
+    if (newPassword && newPassword.length < 6) {
+      setProfileFeedback({ type: "err", text: "Kata sandi baru minimal 6 karakter." });
+      return;
+    }
+    if (newPassword && newPassword !== confirmPassword) {
+      setProfileFeedback({ type: "err", text: "Konfirmasi kata sandi baru tidak cocok." });
+      return;
+    }
+
+    setSavingProfile(true);
+    try {
+      const res = await fetch("/api/auth/me", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name: profileName.trim(),
+          currentPassword,
+          newPassword,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setProfileFeedback({ type: "err", text: data.error || "Gagal menyimpan perubahan akun." });
+      } else {
+        if (data.user) setUser(data.user);
+        setCurrentPassword("");
+        setNewPassword("");
+        setConfirmPassword("");
+        setProfileFeedback({
+          type: "ok",
+          text: data.passwordChanged
+            ? "Nama dan kata sandi akun berhasil diperbarui!"
+            : "Nama akun berhasil diperbarui!",
+        });
+      }
+    } finally {
+      setSavingProfile(false);
+    }
+  }
+
   async function handleLogout() {
     await fetch("/api/auth/logout", { method: "POST" });
     router.push("/login");
     router.refresh();
   }
+
+  const visibleNavItems = NAV_ITEMS.filter(
+    (item) => !item.adminOnly || user?.role === "ADMIN_PUSAT"
+  );
 
   return (
     <div className="min-h-screen flex bg-[#f7f8f5] text-[#14211b]">
@@ -82,6 +162,7 @@ export function AppShell({
       >
         <div className="flex items-center justify-between px-5 py-5 border-b border-white/10">
           <Link href="/" className="flex items-center gap-3">
+            {/* eslint-disable-next-line @next/next/no-img-element */}
             <img src="/icon.svg" alt="AppGizi" className="h-9 w-9 rounded-xl shadow-sm" />
             <div>
               <div className="text-base font-bold tracking-tight text-white">AppGizi SPPG</div>
@@ -101,7 +182,7 @@ export function AppShell({
         </div>
 
         <nav className="flex-1 overflow-y-auto px-3 py-4 space-y-1">
-          {NAV_ITEMS.map((item) => {
+          {visibleNavItems.map((item) => {
             const Icon = item.icon;
             const active =
               item.href === "/" ? pathname === "/" : pathname.startsWith(item.href);
@@ -138,15 +219,26 @@ export function AppShell({
                   ? `${user.sppgName} • ${user.kitchenName}`
                   : user.sppgName || "Manajemen Pusat (Semua SPPG)"}
               </div>
-              <button
-                id="btn-logout"
-                type="button"
-                onClick={handleLogout}
-                className="mt-3 w-full flex items-center justify-center gap-2 rounded-lg bg-white/10 hover:bg-white/15 py-1.5 text-xs font-medium text-emerald-100 transition-colors cursor-pointer"
-              >
-                <LogOut className="h-3.5 w-3.5" />
-                Keluar
-              </button>
+              <div className="mt-3 grid grid-cols-2 gap-1.5">
+                <button
+                  id="btn-account-settings"
+                  type="button"
+                  onClick={openProfileModal}
+                  className="flex items-center justify-center gap-1.5 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/25 py-1.5 px-2 text-[11px] font-semibold text-emerald-100 transition-colors cursor-pointer"
+                >
+                  <UserCog className="h-3.5 w-3.5 shrink-0" />
+                  Akun Saya
+                </button>
+                <button
+                  id="btn-logout"
+                  type="button"
+                  onClick={handleLogout}
+                  className="flex items-center justify-center gap-1.5 rounded-lg bg-white/10 hover:bg-white/15 py-1.5 px-2 text-[11px] font-medium text-emerald-100 transition-colors cursor-pointer"
+                >
+                  <LogOut className="h-3.5 w-3.5 shrink-0" />
+                  Keluar
+                </button>
+              </div>
             </div>
           ) : (
             <div className="h-20 rounded-xl bg-white/5 animate-pulse" />
@@ -184,6 +276,129 @@ export function AppShell({
           {children}
         </main>
       </div>
+
+      {/* Modal Pengaturan Akun (Ganti Nama & Kata Sandi — Semua Role) */}
+      {showProfileModal && user && (
+        <div className="no-print fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+          <form
+            onSubmit={handleSaveProfile}
+            className="bg-white rounded-2xl border border-[#dfe5de] max-w-md w-full p-6 space-y-4 shadow-2xl"
+          >
+            <div className="flex items-center justify-between">
+              <div>
+                <h3 className="text-base font-bold text-[#14211b]">Pengaturan Akun Saya</h3>
+                <p className="text-xs text-[#52635b]">
+                  {user.email} • {ROLE_LABELS[user.role] || user.role}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowProfileModal(false)}
+                className="p-1.5 rounded-lg hover:bg-[#f1f4ee] cursor-pointer"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            {profileFeedback && (
+              <div
+                className={`rounded-xl border px-3.5 py-2.5 text-xs font-medium flex items-center gap-2 ${
+                  profileFeedback.type === "ok"
+                    ? "bg-emerald-50 border-emerald-200 text-emerald-800"
+                    : "bg-red-50 border-red-200 text-red-700"
+                }`}
+              >
+                {profileFeedback.type === "ok" ? (
+                  <CheckCircle2 className="h-4 w-4 shrink-0" />
+                ) : (
+                  <AlertCircle className="h-4 w-4 shrink-0" />
+                )}
+                <span>{profileFeedback.text}</span>
+              </div>
+            )}
+
+            <div>
+              <label className="block text-xs font-semibold text-[#52635b] mb-1">
+                Nama Lengkap
+              </label>
+              <input
+                id="input-profile-name"
+                type="text"
+                required
+                minLength={2}
+                value={profileName}
+                onChange={(e) => setProfileName(e.target.value)}
+                className="w-full rounded-xl border border-[#dfe5de] bg-[#f9faf8] px-3 py-2 text-sm font-medium focus:border-emerald-700 focus:bg-white focus:outline-none"
+              />
+            </div>
+
+            <div className="border-t border-[#eef1ec] pt-3 space-y-2.5">
+              <div className="text-xs font-bold text-[#14211b]">
+                Ganti Kata Sandi <span className="font-normal text-[#52635b]">(kosongkan jika tidak ingin mengubah)</span>
+              </div>
+              <div>
+                <label className="block text-[11px] font-semibold text-[#52635b] mb-1">
+                  Kata Sandi Saat Ini
+                </label>
+                <input
+                  id="input-current-password"
+                  type="password"
+                  value={currentPassword}
+                  onChange={(e) => setCurrentPassword(e.target.value)}
+                  placeholder="Masukkan kata sandi lama..."
+                  className="w-full rounded-xl border border-[#dfe5de] bg-[#f9faf8] px-3 py-2 text-xs focus:border-emerald-700 focus:bg-white focus:outline-none"
+                />
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <div>
+                  <label className="block text-[11px] font-semibold text-[#52635b] mb-1">
+                    Kata Sandi Baru
+                  </label>
+                  <input
+                    id="input-new-password"
+                    type="password"
+                    value={newPassword}
+                    onChange={(e) => setNewPassword(e.target.value)}
+                    placeholder="Minimal 6 karakter"
+                    className="w-full rounded-xl border border-[#dfe5de] bg-[#f9faf8] px-3 py-2 text-xs focus:border-emerald-700 focus:bg-white focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-semibold text-[#52635b] mb-1">
+                    Konfirmasi Sandi Baru
+                  </label>
+                  <input
+                    id="input-confirm-password"
+                    type="password"
+                    value={confirmPassword}
+                    onChange={(e) => setConfirmPassword(e.target.value)}
+                    placeholder="Ulangi sandi baru"
+                    className="w-full rounded-xl border border-[#dfe5de] bg-[#f9faf8] px-3 py-2 text-xs focus:border-emerald-700 focus:bg-white focus:outline-none"
+                  />
+                </div>
+              </div>
+            </div>
+
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setShowProfileModal(false)}
+                className="rounded-xl border border-[#dfe5de] bg-white hover:bg-[#f1f4ee] px-4 py-2 text-xs font-semibold cursor-pointer"
+              >
+                Tutup
+              </button>
+              <button
+                id="btn-save-profile"
+                type="submit"
+                disabled={savingProfile}
+                className="rounded-xl bg-[#0f5132] hover:bg-[#0b3d26] disabled:opacity-60 px-4 py-2 text-xs font-bold text-white cursor-pointer"
+              >
+                {savingProfile ? "Menyimpan..." : "Simpan Perubahan"}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
     </div>
   );
 }

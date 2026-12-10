@@ -6,6 +6,9 @@ import { getSessionUser, scopeSppgFilter } from "@/lib/auth";
 export async function GET() {
   const user = await getSessionUser();
   if (!user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  if (user.role !== "ADMIN_PUSAT") {
+    return NextResponse.json({ error: "Sinkronisasi Excel hanya dapat diakses oleh Admin Pusat" }, { status: 403 });
+  }
 
   const sppgId = scopeSppgFilter(user);
 

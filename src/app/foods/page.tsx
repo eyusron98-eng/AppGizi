@@ -38,6 +38,7 @@ TKPI-Z001,Ikan Nila Segar,HEWANI_IKAN,TKPI,80,1.3,96,20.1,1.7,0,0,14,0.6,52,0.4,
 ING-Z002,Biskuit Gandum Fortifikasi (ING),KEMASAN_ING,CUSTOM_ING,100,1.0,440,8.5,14.0,70.0,4.2,180,4.5,240,2.1,120,0`;
 
 export default function FoodsDatabasePage() {
+  const [userRole, setUserRole] = useState<string | null>(null);
   const [foods, setFoods] = useState<FoodRecord[]>([]);
   const [q, setQ] = useState("");
   const [category, setCategory] = useState("");
@@ -45,6 +46,13 @@ export default function FoodsDatabasePage() {
   const [showAdd, setShowAdd] = useState(false);
   const [showImport, setShowImport] = useState(false);
   const [toast, setToast] = useState<{ type: "ok" | "err"; text: string } | null>(null);
+
+  useEffect(() => {
+    fetch("/api/auth/me")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => setUserRole(d?.user?.role || ""))
+      .catch(() => setUserRole(""));
+  }, []);
 
   // Add form state
   const [form, setForm] = useState({
@@ -90,9 +98,10 @@ export default function FoodsDatabasePage() {
   }, [q, category, source]);
 
   useEffect(() => {
+    if (userRole !== "ADMIN_PUSAT") return;
     const timer = setTimeout(() => loadFoods(), 180);
     return () => clearTimeout(timer);
-  }, [loadFoods]);
+  }, [loadFoods, userRole]);
 
   async function handleAddFood(e: React.FormEvent) {
     e.preventDefault();
@@ -146,6 +155,23 @@ export default function FoodsDatabasePage() {
     } finally {
       setSubmitting(false);
     }
+  }
+
+  if (userRole !== null && userRole !== "ADMIN_PUSAT") {
+    return (
+      <AppShell
+        title="Database Bahan Pangan (TKPI / DKBM)"
+        subtitle="Pengelolaan master bahan pangan khusus akun Admin Pusat"
+      >
+        <div className="bg-white rounded-2xl border border-[#dfe5de] p-10 text-center max-w-lg mx-auto space-y-3">
+          <AlertCircle className="h-9 w-9 text-amber-600 mx-auto" />
+          <h2 className="text-base font-bold text-[#14211b]">Akses Khusus Admin Pusat</h2>
+          <p className="text-xs text-[#52635b]">
+            Menu pengelolaan Database TKPI / DKBM hanya tersedia untuk akun Admin Pusat. Data TKPI tetap otomatis digunakan pada halaman Konfirmasi AG, Kalkulator, dan Pencatatan Dapur.
+          </p>
+        </div>
+      </AppShell>
+    );
   }
 
   return (
