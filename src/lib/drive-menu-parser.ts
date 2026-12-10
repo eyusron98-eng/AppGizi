@@ -1,0 +1,453 @@
+/**
+ * Parser khusus untuk Spreadsheet Menu Harian Dapur SPPG (Cipaku 2, Cipeujeuh 2, Mekarsari, Sukamukti)
+ * Membaca Porsi Besar & Porsi Kecil, anggaran/harga per porsi, serta mencocokkan nama bahan dapur
+ * ke master database TKPI / DKBM / ING AppGizi secara otomatis.
+ */
+
+import type { FoodNutrientSource, WeightInputMode } from "./nutrition-engine";
+
+export interface PortionBudgetSummary {
+  anakSekolah: number;
+  b3: number; // Balita, Busui, Bumil
+  organoleptik: number;
+  totalPorsi: number;
+  hargaPerPorsi: number;
+  kebutuhanAnggaran: number;
+}
+
+export interface ParsedSheetIngredient {
+  rowNumber: number;
+  menuGroup: string;
+  kategori: string;
+  bahanRaw: string;
+  satuanRaw: string;
+  besarPrediksi: number;
+  besarSafety: number;
+  kecilPrediksi: number;
+  kecilSafety: number;
+  hargaPorsiBesar: number;
+  hargaPorsiKecil: number;
+  // Auto-matched fields for Ahli Gizi confirmation
+  matchedFoodId: string | null;
+  matchedFoodName: string | null;
+  matchedFoodSource: string | null;
+  matchConfidence: "HIGH" | "MEDIUM" | "UNMATCHED";
+  suggestedInputMode: WeightInputMode;
+  gramsBesar: number;
+  gramsKecil: number;
+  agNote: string | null;
+}
+
+export interface ParsedKitchenMenuSheet {
+  sheetName: string;
+  inferredDate: string; // YYYY-MM-DD
+  menuTitleSummary: string;
+  porsiKecil: PortionBudgetSummary;
+  porsiBesar: PortionBudgetSummary;
+  ingredients: ParsedSheetIngredient[];
+  skippedRows: { rowNumber: number; bahan: string; reason: string }[];
+}
+
+export interface FoodCandidate extends FoodNutrientSource {
+  code: string;
+  category: string;
+  urtConversions?: { unitName: string; gramsPerUnit: number }[];
+}
+
+const SKIP_KEYWORDS = [
+  "plastik", "goodie", "paper bag", "cup ", "styrofoam", "thinwall", "mika", "ziplock",
+  "tusuk", "sendok", "karet", "tisu", "gas", "sabun",
+];
+
+const IGNORE_SPICE_NEGLIGIBLE = [
+  "daun salam", "daun jeruk", "serai", "lengkuas", "jahe", "kunyit", "daun pandan",
+  "daun kunyit", "lada", "merica", "ketumbar", "parsley", "seledri", "asam jawa",
+  "ajinomoto", "royco", "marinasi",
+];
+
+// Kamus alias bahan dapur -> kata kunci nama bahan di master TKPI/DKBM/ING AppGizi
+const SYNONYM_MAP: { match: string[]; targetKeywords: string[]; defaultPcsGrams?: number; preferRawGross?: boolean }[] = [
+  { match: ["beras"], targetKeywords: ["beras putih giling"], preferRawGross: false },
+  { match: ["beras merah"], targetKeywords: ["beras merah"] },
+  { match: ["nasi"], targetKeywords: ["nasi putih"] },
+  { match: ["ayam fillet", "fillet dada", "dada ayam"], targetKeywords: ["dada ayam fillet"] },
+  { match: ["ayam potong", "ayam ras", "paha ayam", "daging ayam"], targetKeywords: ["daging ayam ras, bertulang"], preferRawGross: true },
+  { match: ["hati ayam"], targetKeywords: ["hati ayam"] },
+  { match: ["daging sapi", "sapi"], targetKeywords: ["daging sapi"] },
+  { match: ["bakso"], targetKeywords: ["bakso"], defaultPcsGrams: 20 },
+  { match: ["telur puyuh"], targetKeywords: ["telur puyuh"], defaultPcsGrams: 11, preferRawGross: true },
+  { match: ["telur"], targetKeywords: ["telur ayam ras"], defaultPcsGrams: 55, preferRawGross: true },
+  { match: ["ikan nila", "nila"], targetKeywords: ["ikan nila"], preferRawGross: true },
+  { match: ["ikan kembung", "kembung"], targetKeywords: ["ikan kembung"], preferRawGross: true },
+  { match: ["ikan patin", "patin"], targetKeywords: ["ikan patin"] },
+  { match: ["ikan lele", "lele"], targetKeywords: ["ikan lele"], preferRawGross: true },
+  { match: ["ikan tongkol", "tongkol"], targetKeywords: ["ikan tongkol"], preferRawGross: true },
+  { match: ["teri"], targetKeywords: ["ikan teri"] },
+  { match: ["udang"], targetKeywords: ["udang"], preferRawGross: true },
+  { match: ["tahu"], targetKeywords: ["tahu putih"], defaultPcsGrams: 50 },
+  { match: ["tempe"], targetKeywords: ["tempe kedelai"], defaultPcsGrams: 50 },
+  { match: ["edamame"], targetKeywords: ["edamame"] },
+  { match: ["kacang tanah"], targetKeywords: ["kacang tanah"] },
+  { match: ["kacang hijau"], targetKeywords: ["kacang hijau"] },
+  { match: ["kacang merah"], targetKeywords: ["kacang merah"] },
+  { match: ["wortel"], targetKeywords: ["wortel"], preferRawGross: true },
+  { match: ["timun", "mentimun"], targetKeywords: ["mentimun"], preferRawGross: true },
+  { match: ["bayam"], targetKeywords: ["bayam"], preferRawGross: true },
+  { match: ["kangkung"], targetKeywords: ["kangkung"], preferRawGross: true },
+  { match: ["buncis"], targetKeywords: ["buncis"], preferRawGross: true },
+  { match: ["brokoli"], targetKeywords: ["brokoli"], preferRawGross: true },
+  { match: ["bunga kol", "kembang kol"], targetKeywords: ["bunga kol"], preferRawGross: true },
+  { match: ["sawi putih"], targetKeywords: ["sawi putih"], preferRawGross: true },
+  { match: ["pakcoy", "pak coy"], targetKeywords: ["pakcoy"], preferRawGross: true },
+  { match: ["sawi", "caisim"], targetKeywords: ["sawi hijau"], preferRawGross: true },
+  { match: ["kol", "kubis"], targetKeywords: ["kubis"], preferRawGross: true },
+  { match: ["kacang panjang"], targetKeywords: ["kacang panjang"], preferRawGross: true },
+  { match: ["labu siam"], targetKeywords: ["labu siam"], preferRawGross: true },
+  { match: ["oyong"], targetKeywords: ["oyong"], preferRawGross: true },
+  { match: ["toge", "tauge"], targetKeywords: ["tauge"] },
+  { match: ["tomat"], targetKeywords: ["tomat"] },
+  { match: ["kelor"], targetKeywords: ["daun kelor"], preferRawGross: true },
+  { match: ["jagung"], targetKeywords: ["jagung kuning"] },
+  { match: ["kentang"], targetKeywords: ["kentang"], preferRawGross: true },
+  { match: ["ubi ungu"], targetKeywords: ["ubi jalar ungu"], preferRawGross: true },
+  { match: ["ubi"], targetKeywords: ["ubi jalar kuning"], preferRawGross: true },
+  { match: ["singkong"], targetKeywords: ["singkong"], preferRawGross: true },
+  { match: ["mie kuning"], targetKeywords: ["mie kuning"] },
+  { match: ["soun", "sohun"], targetKeywords: ["mie soun"] },
+  { match: ["bihun"], targetKeywords: ["bihun"] },
+  { match: ["macaroni", "makaroni"], targetKeywords: ["makaroni"] },
+  { match: ["roti"], targetKeywords: ["roti tawar"], defaultPcsGrams: 35 },
+  { match: ["biskuit", "regal", "marie", "milna", "promina"], targetKeywords: ["biskuit marie"], defaultPcsGrams: 20 },
+  { match: ["jeruk"], targetKeywords: ["jeruk manis"], defaultPcsGrams: 110, preferRawGross: true },
+  { match: ["kelengkeng", "lengkeng"], targetKeywords: ["kelengkeng"], preferRawGross: true },
+  { match: ["semangka"], targetKeywords: ["semangka"], preferRawGross: true },
+  { match: ["melon"], targetKeywords: ["melon"], preferRawGross: true },
+  { match: ["pisang"], targetKeywords: ["pisang ambon"], defaultPcsGrams: 100, preferRawGross: true },
+  { match: ["pepaya"], targetKeywords: ["pepaya"], preferRawGross: true },
+  { match: ["apel"], targetKeywords: ["apel malang"], defaultPcsGrams: 90, preferRawGross: true },
+  { match: ["anggur"], targetKeywords: ["anggur"], preferRawGross: true },
+  { match: ["buah naga"], targetKeywords: ["buah naga"], preferRawGross: true },
+  { match: ["pear", "pir"], targetKeywords: ["pear century"], preferRawGross: true },
+  { match: ["mangga"], targetKeywords: ["mangga harumanis"], preferRawGross: true },
+  { match: ["salak"], targetKeywords: ["salak"], preferRawGross: true },
+  { match: ["jambu"], targetKeywords: ["jambu biji"], preferRawGross: true },
+  { match: ["susu kacang hijau", "susu kedelai"], targetKeywords: ["susu kedelai"], defaultPcsGrams: 125 },
+  { match: ["susu", "ultramilk", "ultramik", "indomilk", "frisian"], targetKeywords: ["susu uht full cream"], defaultPcsGrams: 125 },
+  { match: ["keju"], targetKeywords: ["keju cheddar"], defaultPcsGrams: 16 },
+  { match: ["minyak"], targetKeywords: ["minyak kelapa sawit"] },
+  { match: ["margarin", "blue band", "blueband"], targetKeywords: ["margarin"] },
+  { match: ["santan"], targetKeywords: ["santan kelapa"] },
+  { match: ["kecap"], targetKeywords: ["kecap manis"] },
+  { match: ["saos bbq", "saus bbq"], targetKeywords: ["saos bbq"] },
+  { match: ["saos tomat", "saus tomat"], targetKeywords: ["saos tomat"] },
+  { match: ["saos tiram", "saus tiram"], targetKeywords: ["saos tiram"] },
+  { match: ["saos sambal", "saus sambal"], targetKeywords: ["saos sambal"] },
+  { match: ["gula merah", "gula jawa"], targetKeywords: ["gula merah"] },
+  { match: ["gula"], targetKeywords: ["gula pasir"] },
+  { match: ["garam"], targetKeywords: ["garam dapur"] },
+  { match: ["bawang bombay", "bombay"], targetKeywords: ["bawang bombay"] },
+  { match: ["bawang merah"], targetKeywords: ["bawang merah"] },
+  { match: ["bawang putih"], targetKeywords: ["bawang putih"] },
+  { match: ["kemiri"], targetKeywords: ["kemiri"] },
+  { match: ["kaldu"], targetKeywords: ["kaldu jamur"] },
+  { match: ["cabe", "cabai"], targetKeywords: ["cabe merah"] },
+];
+
+function parseNum(val: unknown): number {
+  if (typeof val === "number" && Number.isFinite(val)) return val;
+  if (!val) return 0;
+  const s = String(val).trim();
+  if (!s || s.toUpperCase() === "FALSE" || s.toUpperCase() === "TRUE" || s === "-") return 0;
+  // Format Rp16,000 or 1,672 or 62.0
+  const cleaned = s.replace(/Rp\s?/gi, "").replace(/,/g, "").replace(/[()]/g, "").trim();
+  const n = parseFloat(cleaned);
+  return Number.isFinite(n) ? n : 0;
+}
+
+const MONTH_MAP: Record<string, number> = {
+  jan: 1, januari: 1,
+  feb: 2, febuari: 2, februari: 2,
+  mar: 3, maret: 3,
+  apr: 4, april: 4,
+  mei: 5, may: 5,
+  jun: 6, juni: 6,
+  jul: 7, juli: 7,
+  agu: 8, ags: 8, agst: 8, agustus: 8,
+  sep: 9, sept: 9, september: 9,
+  okt: 10, oktober: 10,
+  nov: 11, november: 11,
+  des: 12, desember: 12,
+};
+
+export function inferDateFromSheetAndTitle(sheetName: string, spreadsheetTitle: string): string {
+  const yearMatch = `${sheetName} ${spreadsheetTitle}`.match(/202\d/);
+  const year = yearMatch ? Number(yearMatch[0]) : 2026;
+
+  // Case 1: sheetName contains day + month, e.g. "14 Desember 2026"
+  const fullMatch = sheetName.toLowerCase().match(/(\d{1,2})\s+([a-z]+)/);
+  if (fullMatch && MONTH_MAP[fullMatch[2]]) {
+    const dd = String(Number(fullMatch[1])).padStart(2, "0");
+    const mm = String(MONTH_MAP[fullMatch[2]]).padStart(2, "0");
+    return `${year}-${mm}-${dd}`;
+  }
+
+  // Case 2: sheetName is just a day number, e.g. "7", "23", "1"
+  const dayOnly = sheetName.trim().match(/^(\d{1,2})$/);
+  if (dayOnly) {
+    const day = Number(dayOnly[1]);
+    // Extract months from spreadsheetTitle, e.g. "MENU 23 Nov-4 Des" or "Periode 33 (7 - 18 Des 2026) br"
+    const lowerTitle = spreadsheetTitle.toLowerCase();
+    const foundMonths: number[] = [];
+    const tokens = lowerTitle.replace(/[^a-z0-9\s]/g, " ").split(/\s+/);
+    for (const tok of tokens) {
+      if (MONTH_MAP[tok]) foundMonths.push(MONTH_MAP[tok]);
+    }
+    let month = foundMonths[0] || 12;
+    if (foundMonths.length >= 2) {
+      // Cross-month period like "23 Nov-4 Des": high days belong to first month, low days to second month
+      month = day >= 15 ? foundMonths[0] : foundMonths[foundMonths.length - 1];
+    }
+    return `${year}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+  }
+
+  return "2026-12-09";
+}
+
+export function isDailyMenuTab(tabName: string): boolean {
+  const t = tabName.trim().toLowerCase();
+  if (["db", "template", "copy of template", "pa", "menu", "rekap", "sheet1"].includes(t)) {
+    return false;
+  }
+  if (t.startsWith("kb3") || t.startsWith("copy of") || t.includes("template")) {
+    return false;
+  }
+  return /\d/.test(t);
+}
+
+export function matchSheetIngredientToFood(
+  bahanName: string,
+  satuan: string,
+  besarQty: number,
+  kecilQty: number,
+  foods: FoodCandidate[]
+): {
+  matched: FoodCandidate | null;
+  confidence: "HIGH" | "MEDIUM" | "UNMATCHED";
+  suggestedInputMode: WeightInputMode;
+  gramsBesar: number;
+  gramsKecil: number;
+  agNote: string | null;
+} {
+  const lower = bahanName.toLowerCase().trim();
+  const unitLower = satuan.toLowerCase().trim();
+  let matched: FoodCandidate | null = null;
+  let confidence: "HIGH" | "MEDIUM" | "UNMATCHED" = "UNMATCHED";
+  let defaultPcsGrams = 50;
+  let preferRawGross = false;
+
+  // 1. Dictionary synonym match (most accurate for SPPG kitchen naming)
+  for (const rule of SYNONYM_MAP) {
+    if (rule.match.some((m) => lower.includes(m))) {
+      const candidate = foods.find((f) =>
+        rule.targetKeywords.some((tk) => f.name.toLowerCase().includes(tk))
+      );
+      if (candidate) {
+        matched = candidate;
+        confidence = "HIGH";
+        if (rule.defaultPcsGrams) defaultPcsGrams = rule.defaultPcsGrams;
+        if (rule.preferRawGross) preferRawGross = true;
+        break;
+      }
+    }
+  }
+
+  // 2. Fallback token overlap match
+  if (!matched) {
+    const tokens = lower.split(/\s+/).filter((w) => w.length >= 3);
+    let bestScore = 0;
+    for (const f of foods) {
+      const fLower = f.name.toLowerCase();
+      const score = tokens.reduce((acc, tok) => (fLower.includes(tok) ? acc + 1 : acc), 0);
+      if (score > bestScore) {
+        bestScore = score;
+        matched = f;
+      }
+    }
+    if (bestScore > 0) confidence = "MEDIUM";
+  }
+
+  // Convert qty -> grams
+  let gramsBesar = besarQty;
+  let gramsKecil = kecilQty;
+  let agNote: string | null = null;
+
+  if (unitLower === "pcs" || unitLower === "buah" || unitLower === "butir" || unitLower === "bks" || unitLower === "kotak") {
+    // Check if food name mentions explicit ml/g e.g. "Susu Ultramilk 125" or "Biskuit 12 gr"
+    const mlMatch = lower.match(/(\d{2,3})\s*(ml|gr|g)?\b/);
+    const pcsGram =
+      mlMatch && Number(mlMatch[1]) >= 10 && Number(mlMatch[1]) <= 250
+        ? Number(mlMatch[1])
+        : matched?.urtConversions?.[0]?.gramsPerUnit || defaultPcsGrams;
+    gramsBesar = Math.round(besarQty * pcsGram * 10) / 10;
+    gramsKecil = Math.round(kecilQty * pcsGram * 10) / 10;
+    agNote = `Konversi otomatis dari ${unitLower} (1 ${unitLower} ≈ ${pcsGram} g) — mohon konfirmasi AG`;
+  } else if (lower.includes("minyak") && (besarQty >= 15 || kecilQty >= 12)) {
+    // Di sheet dapur, minyak goreng sering dicatat sebagai kebutuhan minyak masak (25-30ml/porsi),
+    // sedangkan serapan aktual ke makanan gorengan menurut Kemenkes sekitar ~25% dari minyak pakai!
+    gramsBesar = Math.round(besarQty * 0.25 * 10) / 10;
+    gramsKecil = Math.round(kecilQty * 0.25 * 10) / 10;
+    agNote = `Estimasi serapan minyak 25% dari minyak masak di sheet (${besarQty}/${kecilQty} ${satuan || "ml"}) — AG dapat ubah sesuai metode masak`;
+  }
+
+  const suggestedInputMode: WeightInputMode =
+    matched && matched.bddPct < 100 && preferRawGross ? "BERAT_KOTOR" : "BERAT_BERSIH";
+
+  return {
+    matched,
+    confidence,
+    suggestedInputMode,
+    gramsBesar,
+    gramsKecil,
+    agNote,
+  };
+}
+
+/**
+ * Parse raw 2D cell array from `gsheets readonly read ... --json`
+ */
+export function parseKitchenMenuSheet(params: {
+  sheetName: string;
+  spreadsheetTitle: string;
+  rows: string[][];
+  foods: FoodCandidate[];
+}): ParsedKitchenMenuSheet {
+  const { sheetName, spreadsheetTitle, rows, foods } = params;
+
+  const porsiKecil: PortionBudgetSummary = {
+    anakSekolah: 0, b3: 0, organoleptik: 0, totalPorsi: 0, hargaPerPorsi: 8000, kebutuhanAnggaran: 0,
+  };
+  const porsiBesar: PortionBudgetSummary = {
+    anakSekolah: 0, b3: 0, organoleptik: 0, totalPorsi: 0, hargaPerPorsi: 10000, kebutuhanAnggaran: 0,
+  };
+
+  let tableHeaderRow = -1;
+
+  for (let i = 0; i < Math.min(20, rows.length); i++) {
+    const r = rows[i] || [];
+    const colD = (r[3] || "").trim().toUpperCase();
+    if (colD === "KECIL") {
+      porsiKecil.anakSekolah = Math.round(parseNum(r[4]));
+      porsiKecil.b3 = Math.round(parseNum(r[5]));
+      porsiKecil.organoleptik = Math.round(parseNum(r[6]));
+      porsiKecil.totalPorsi = Math.round(parseNum(r[7]));
+      porsiKecil.hargaPerPorsi = Math.round(parseNum(r[8]));
+      porsiKecil.kebutuhanAnggaran = Math.round(parseNum(r[10]));
+    } else if (colD === "BESAR") {
+      porsiBesar.anakSekolah = Math.round(parseNum(r[4]));
+      porsiBesar.b3 = Math.round(parseNum(r[5]));
+      porsiBesar.organoleptik = Math.round(parseNum(r[6]));
+      porsiBesar.totalPorsi = Math.round(parseNum(r[7]));
+      porsiBesar.hargaPerPorsi = Math.round(parseNum(r[8]));
+      porsiBesar.kebutuhanAnggaran = Math.round(parseNum(r[10]));
+    }
+
+    const colA = (r[0] || "").trim().toLowerCase();
+    const colB = (r[1] || "").trim().toLowerCase();
+    if (colA === "no" && colB === "menu") {
+      tableHeaderRow = i;
+    }
+  }
+
+  const startIdx = tableHeaderRow >= 0 ? tableHeaderRow + 2 : 9;
+  const ingredients: ParsedSheetIngredient[] = [];
+  const skippedRows: { rowNumber: number; bahan: string; reason: string }[] = [];
+  const menuNames: string[] = [];
+
+  let currentMenu = "";
+  let inAllergySection = false;
+
+  for (let i = startIdx; i < rows.length; i++) {
+    const r = rows[i] || [];
+    const menuCell = (r[1] || "").trim();
+    const kategori = (r[2] || "").trim();
+    const bahan = (r[3] || "").trim();
+
+    if (menuCell.toUpperCase().includes("ALERGI")) {
+      inAllergySection = true;
+      skippedRows.push({ rowNumber: i + 1, bahan: menuCell, reason: "Bagian menu khusus alergi (dipisah dari menu reguler)" });
+      continue;
+    }
+
+    if (menuCell && !["ada", "-"].includes(menuCell.toLowerCase())) {
+      currentMenu = menuCell;
+      if (!inAllergySection && !menuNames.includes(menuCell)) {
+        menuNames.push(menuCell);
+      }
+    }
+
+    if (!bahan) continue;
+
+    if (inAllergySection) {
+      skippedRows.push({ rowNumber: i + 1, bahan, reason: "Menu substitusi khusus alergi" });
+      continue;
+    }
+
+    const besarPrediksi = parseNum(r[4]);
+    const besarSafety = parseNum(r[5]);
+    const kecilPrediksi = parseNum(r[6]);
+    const kecilSafety = parseNum(r[7]);
+    const satuan = (r[8] || "gram").trim();
+    const hargaPorsiBesar = Math.round(parseNum(r[13]));
+    const hargaPorsiKecil = Math.round(parseNum(r[14]));
+
+    if (besarPrediksi <= 0 && kecilPrediksi <= 0) {
+      skippedRows.push({ rowNumber: i + 1, bahan, reason: "Gramasi 0 / stok sudah tersedia" });
+      continue;
+    }
+
+    const lowerBahan = bahan.toLowerCase();
+    if (kategori.toLowerCase() === "lain" || SKIP_KEYWORDS.some((kw) => lowerBahan.includes(kw))) {
+      skippedRows.push({ rowNumber: i + 1, bahan, reason: "Bukan bahan pangan (kemasan / non-pangan)" });
+      continue;
+    }
+
+    if (IGNORE_SPICE_NEGLIGIBLE.some((sp) => lowerBahan.includes(sp)) && besarPrediksi <= 2 && kecilPrediksi <= 2) {
+      skippedRows.push({ rowNumber: i + 1, bahan, reason: "Rempah/penyedap mikro (<2g, kalori negligible)" });
+      continue;
+    }
+
+    const m = matchSheetIngredientToFood(bahan, satuan, besarPrediksi, kecilPrediksi, foods);
+
+    ingredients.push({
+      rowNumber: i + 1,
+      menuGroup: currentMenu || kategori || "Menu Harian",
+      kategori: kategori || "Lainnya",
+      bahanRaw: bahan,
+      satuanRaw: satuan,
+      besarPrediksi,
+      besarSafety,
+      kecilPrediksi,
+      kecilSafety,
+      hargaPorsiBesar,
+      hargaPorsiKecil,
+      matchedFoodId: m.matched?.id || null,
+      matchedFoodName: m.matched?.name || null,
+      matchedFoodSource: m.matched?.source || null,
+      matchConfidence: m.confidence,
+      suggestedInputMode: m.suggestedInputMode,
+      gramsBesar: m.gramsBesar,
+      gramsKecil: m.gramsKecil,
+      agNote: m.agNote,
+    });
+  }
+
+  return {
+    sheetName,
+    inferredDate: inferDateFromSheetAndTitle(sheetName, spreadsheetTitle),
+    menuTitleSummary: menuNames.length > 0 ? menuNames.join(", ") : `Menu Harian Tab ${sheetName}`,
+    porsiKecil,
+    porsiBesar,
+    ingredients,
+    skippedRows,
+  };
+}

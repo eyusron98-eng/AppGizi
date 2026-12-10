@@ -1,0 +1,21 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: appgizi_postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: appgizi
+      POSTGRES_PASSWORD: appgizi_pass
+      POSTGRES_DB: appgizi
+    ports:
+      - "5432:5432"
+    volumes:
+      - appgizi_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U appgizi -d appgizi"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+volumes:
+  appgizi_pgdata:

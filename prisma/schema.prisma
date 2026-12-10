@@ -1,0 +1,421 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum UserRole {
+  ADMIN_PUSAT
+  KEPALA_SPPG
+  AHLI_GIZI
+  OPERATOR_DAPUR
+  AUDITOR
+}
+
+enum FoodSource {
+  TKPI
+  DKBM
+  CUSTOM_ING
+  FATSECRET
+}
+
+enum FoodCategory {
+  SEREALIA
+  UMBI
+  KACANG
+  SAYUR
+  BUAH
+  HEWANI_DAGING
+  HEWANI_IKAN
+  HEWANI_TELUR
+  SUSU
+  MINYAK_LEMAK
+  GULA_BUMBU
+  KEMASAN_ING
+  LAINNYA
+}
+
+enum ComponentType {
+  MAKANAN_POKOK
+  LAUK_HEWANI
+  LAUK_NABATI
+  SAYUR
+  BUAH
+  SUSU_MINUMAN
+  MENU_LENGKAP
+}
+
+enum CookingMethod {
+  KUKUS_REBUS
+  TUMIS
+  GORENG
+  PANGGANG
+  SEGAR
+  LAINNYA
+}
+
+enum WeightInputMode {
+  BERAT_KOTOR
+  BERAT_BERSIH
+  BERAT_MATANG
+  URT
+}
+
+enum MealTime {
+  MAKAN_PAGI
+  MAKAN_SIANG
+  SELINGAN
+}
+
+enum LogStatus {
+  DRAFT
+  SUBMITTED
+  VERIFIED
+  REJECTED
+}
+
+enum ComplianceStatus {
+  MEMENUHI
+  MENDEKATI
+  KURANG
+  BERLEBIH
+}
+
+enum PeriodType {
+  HARIAN
+  MINGGUAN
+  BULANAN
+  KUSTOM
+}
+
+model Sppg {
+  id               String   @id @default(cuid())
+  code             String   @unique
+  name             String
+  region           String
+  address          String
+  phone            String?
+  email            String?
+  headName         String
+  nutritionistName String
+  letterheadNote   String?
+  isActive         Boolean  @default(true)
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  kitchens      Kitchen[]
+  users         User[]
+  foodItems     FoodItem[]
+  recipes       Recipe[]
+  menuCycles    MenuCycle[]
+  periodReports PeriodReport[]
+}
+
+model Kitchen {
+  id            String   @id @default(cuid())
+  sppgId        String
+  code          String   @unique
+  name          String
+  address       String
+  picName       String
+  dailyCapacity Int      @default(1000)
+  isActive      Boolean  @default(true)
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  sppg      Sppg              @relation(fields: [sppgId], references: [id], onDelete: Cascade)
+  users     User[]
+  dailyLogs KitchenDailyLog[]
+
+  @@index([sppgId])
+}
+
+model User {
+  id           String   @id @default(cuid())
+  name         String
+  email        String   @unique
+  passwordHash String
+  role         UserRole
+  sppgId       String?
+  kitchenId    String?
+  isActive     Boolean  @default(true)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  sppg           Sppg?             @relation(fields: [sppgId], references: [id], onDelete: SetNull)
+  kitchen        Kitchen?          @relation(fields: [kitchenId], references: [id], onDelete: SetNull)
+  createdLogs    KitchenDailyLog[] @relation("LogCreator")
+  verifiedLogs   KitchenDailyLog[] @relation("LogVerifier")
+  createdReports PeriodReport[]
+
+  @@index([sppgId])
+  @@index([kitchenId])
+}
+
+model TargetGroup {
+  id           String  @id @default(cuid())
+  code         String  @unique
+  name         String
+  ageRange     String
+  portionScale Float   @default(1.0)
+  sortOrder    Int     @default(0)
+  // AKG Harian (Permenkes No. 28 Tahun 2019)
+  akgEnergi    Float
+  akgProtein   Float
+  akgLemak     Float
+  akgKarbo     Float
+  akgSerat     Float
+  akgKalsium   Float
+  akgBesi      Float
+  akgNatrium   Float
+  akgZinc      Float
+  akgVitA      Float
+  akgVitC      Float
+  // Alokasi % AKG per waktu makan (MBG BGN)
+  morningPct   Float   @default(25)
+  lunchPct     Float   @default(35)
+  snackPct     Float   @default(15)
+
+  menuCycleItems MenuCycleItem[]
+  dailyLogs      KitchenDailyLog[]
+}
+
+model FoodItem {
+  id                String       @id @default(cuid())
+  code              String       @unique
+  name              String
+  category          FoodCategory
+  source            FoodSource   @default(TKPI)
+  sppgId            String?
+  bddPct            Float        @default(100)
+  rawToCookedFactor Float        @default(1.0)
+  // Nilai gizi per 100 gram BDD
+  energi            Float
+  protein           Float
+  lemak             Float
+  karbohidrat       Float
+  serat             Float        @default(0)
+  air               Float        @default(0)
+  kalsium           Float        @default(0)
+  fosfor            Float        @default(0)
+  besi              Float        @default(0)
+  natrium           Float        @default(0)
+  kalium            Float        @default(0)
+  zinc              Float        @default(0)
+  vitA              Float        @default(0)
+  vitB1             Float        @default(0)
+  vitB2             Float        @default(0)
+  vitB3             Float        @default(0)
+  vitC              Float        @default(0)
+  notes             String?
+  isVerified        Boolean      @default(true)
+  createdAt         DateTime     @default(now())
+  updatedAt         DateTime     @updatedAt
+
+  sppg              Sppg?                 @relation(fields: [sppgId], references: [id], onDelete: Cascade)
+  urtConversions    FoodUrt[]
+  recipeIngredients RecipeIngredient[]
+  dailyLogItems     KitchenDailyLogItem[]
+
+  @@index([name])
+  @@index([category])
+  @@index([source])
+  @@index([sppgId])
+}
+
+model FoodUrt {
+  id           String   @id @default(cuid())
+  foodItemId   String
+  unitName     String
+  gramsPerUnit Float
+
+  foodItem          FoodItem           @relation(fields: [foodItemId], references: [id], onDelete: Cascade)
+  recipeIngredients RecipeIngredient[]
+
+  @@index([foodItemId])
+}
+
+model Recipe {
+  id               String        @id @default(cuid())
+  code             String        @unique
+  name             String
+  componentType    ComponentType @default(MENU_LENGKAP)
+  cookingMethod    CookingMethod @default(KUKUS_REBUS)
+  oilAbsorptionPct Float         @default(0)
+  yieldPortions    Float         @default(1)
+  description      String?
+  sppgId           String?
+  isActive         Boolean       @default(true)
+  createdAt        DateTime      @default(now())
+  updatedAt        DateTime      @updatedAt
+
+  sppg           Sppg?              @relation(fields: [sppgId], references: [id], onDelete: Cascade)
+  ingredients    RecipeIngredient[]
+  menuCycleItems MenuCycleItem[]
+
+  @@index([sppgId])
+  @@index([componentType])
+}
+
+model RecipeIngredient {
+  id              String          @id @default(cuid())
+  recipeId        String
+  foodItemId      String
+  inputMode       WeightInputMode @default(BERAT_KOTOR)
+  quantity        Float
+  urtId           String?
+  urtUnitName     String?
+  urtGramsPerUnit Float?
+  notes           String?
+
+  recipe   Recipe   @relation(fields: [recipeId], references: [id], onDelete: Cascade)
+  foodItem FoodItem @relation(fields: [foodItemId], references: [id], onDelete: Restrict)
+  urt      FoodUrt? @relation(fields: [urtId], references: [id], onDelete: SetNull)
+
+  @@index([recipeId])
+  @@index([foodItemId])
+}
+
+model MenuCycle {
+  id        String    @id @default(cuid())
+  sppgId    String
+  name      String
+  cycleDays Int       @default(10)
+  startDate DateTime
+  endDate   DateTime?
+  isActive  Boolean   @default(true)
+  notes     String?
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+
+  sppg  Sppg            @relation(fields: [sppgId], references: [id], onDelete: Cascade)
+  items MenuCycleItem[]
+
+  @@index([sppgId])
+}
+
+model MenuCycleItem {
+  id                String   @id @default(cuid())
+  menuCycleId       String
+  dayNumber         Int
+  mealTime          MealTime @default(MAKAN_SIANG)
+  targetGroupId     String
+  recipeId          String
+  portionMultiplier Float    @default(1.0)
+
+  menuCycle   MenuCycle   @relation(fields: [menuCycleId], references: [id], onDelete: Cascade)
+  targetGroup TargetGroup @relation(fields: [targetGroupId], references: [id], onDelete: Restrict)
+  recipe      Recipe      @relation(fields: [recipeId], references: [id], onDelete: Cascade)
+
+  @@index([menuCycleId, dayNumber])
+  @@index([targetGroupId])
+}
+
+model KitchenDailyLog {
+  id                String           @id @default(cuid())
+  kitchenId         String
+  logDate           DateTime
+  mealTime          MealTime         @default(MAKAN_SIANG)
+  targetGroupId     String
+  menuTitle         String
+  portionsPlanned   Int              @default(0)
+  portionsActual    Int              @default(0)
+  status            LogStatus        @default(DRAFT)
+  notes             String?
+  verificationNotes String?
+  createdById       String
+  verifiedById      String?
+  verifiedAt        DateTime?
+  // Snapshot gizi terhitung per 1 porsi (audit-ready)
+  snapEnergi        Float            @default(0)
+  snapProtein       Float            @default(0)
+  snapLemak         Float            @default(0)
+  snapKarbo         Float            @default(0)
+  snapSerat         Float            @default(0)
+  snapKalsium       Float            @default(0)
+  snapBesi          Float            @default(0)
+  snapNatrium       Float            @default(0)
+  snapZinc          Float            @default(0)
+  snapVitA          Float            @default(0)
+  snapVitC          Float            @default(0)
+  // Snapshot target waktu makan saat log disimpan
+  snapTargetEnergi  Float            @default(0)
+  snapTargetProtein Float            @default(0)
+  snapTargetLemak   Float            @default(0)
+  snapTargetKarbo   Float            @default(0)
+  snapTargetSerat   Float            @default(0)
+  pctAkgEnergi      Float            @default(0)
+  pctAkgProtein     Float            @default(0)
+  pctAkgLemak       Float            @default(0)
+  pctAkgKarbo       Float            @default(0)
+  complianceStatus  ComplianceStatus @default(MEMENUHI)
+  createdAt         DateTime         @default(now())
+  updatedAt         DateTime         @updatedAt
+
+  kitchen     Kitchen               @relation(fields: [kitchenId], references: [id], onDelete: Cascade)
+  targetGroup TargetGroup           @relation(fields: [targetGroupId], references: [id], onDelete: Restrict)
+  createdBy   User                  @relation("LogCreator", fields: [createdById], references: [id], onDelete: Restrict)
+  verifiedBy  User?                 @relation("LogVerifier", fields: [verifiedById], references: [id], onDelete: SetNull)
+  items       KitchenDailyLogItem[]
+
+  @@index([kitchenId, logDate])
+  @@index([logDate])
+  @@index([status])
+  @@index([targetGroupId])
+}
+
+model KitchenDailyLogItem {
+  id                 String          @id @default(cuid())
+  dailyLogId         String
+  foodItemId         String
+  foodNameSnap       String
+  foodSourceSnap     String
+  componentType      String          @default("MENU_LENGKAP")
+  inputMode          WeightInputMode @default(BERAT_KOTOR)
+  quantity           Float
+  urtUnitName        String?
+  effectiveGrams     Float
+  bddPctSnap         Float           @default(100)
+  rawToCookedSnap    Float           @default(1.0)
+  oilAbsorptionGrams Float           @default(0)
+  isSubstituted      Boolean         @default(false)
+  notes              String?
+  // Snapshot gizi bahan per 1 porsi
+  energi             Float           @default(0)
+  protein            Float           @default(0)
+  lemak              Float           @default(0)
+  karbohidrat        Float           @default(0)
+  serat              Float           @default(0)
+  kalsium            Float           @default(0)
+  besi               Float           @default(0)
+  natrium            Float           @default(0)
+  zinc               Float           @default(0)
+  vitA               Float           @default(0)
+  vitC               Float           @default(0)
+
+  dailyLog KitchenDailyLog @relation(fields: [dailyLogId], references: [id], onDelete: Cascade)
+  foodItem FoodItem        @relation(fields: [foodItemId], references: [id], onDelete: Restrict)
+
+  @@index([dailyLogId])
+}
+
+model PeriodReport {
+  id           String     @id @default(cuid())
+  sppgId       String
+  reportNumber String     @unique
+  title        String
+  periodType   PeriodType
+  startDate    DateTime
+  endDate      DateTime
+  summaryJson  Json
+  createdById  String
+  createdAt    DateTime   @default(now())
+
+  sppg      Sppg @relation(fields: [sppgId], references: [id], onDelete: Cascade)
+  createdBy User @relation(fields: [createdById], references: [id], onDelete: Restrict)
+
+  @@index([sppgId, startDate, endDate])
+}
