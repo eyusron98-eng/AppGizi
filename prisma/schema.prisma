@@ -192,6 +192,7 @@ model FoodItem {
   name              String
   category          FoodCategory
   source            FoodSource   @default(TKPI)
+  sourceYear        Int?
   sppgId            String?
   bddPct            Float        @default(100)
   rawToCookedFactor Float        @default(1.0)
@@ -327,6 +328,9 @@ model KitchenDailyLog {
   portionsPlanned   Int              @default(0)
   portionsActual    Int              @default(0)
   status            LogStatus        @default(DRAFT)
+  photoUrl          String?
+  menuDescription   String?
+  specialNotes      String?
   notes             String?
   verificationNotes String?
   createdById       String
@@ -343,6 +347,9 @@ model KitchenDailyLog {
   snapNatrium       Float            @default(0)
   snapZinc          Float            @default(0)
   snapVitA          Float            @default(0)
+  snapVitB1         Float            @default(0)
+  snapVitB2         Float            @default(0)
+  snapVitB3         Float            @default(0)
   snapVitC          Float            @default(0)
   // Snapshot target waktu makan saat log disimpan
   snapTargetEnergi  Float            @default(0)
@@ -397,6 +404,9 @@ model KitchenDailyLogItem {
   natrium            Float           @default(0)
   zinc               Float           @default(0)
   vitA               Float           @default(0)
+  vitB1              Float           @default(0)
+  vitB2              Float           @default(0)
+  vitB3              Float           @default(0)
   vitC               Float           @default(0)
 
   dailyLog KitchenDailyLog @relation(fields: [dailyLogId], references: [id], onDelete: Cascade)

@@ -13,6 +13,7 @@ import {
   AlertCircle,
   X,
   Pencil,
+  Camera,
 } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
 import { ComplianceBadge, LogStatusBadge } from "@/components/StatusBadge";
@@ -22,6 +23,7 @@ import {
   type TargetGroupRef,
   type WeightInputMode,
 } from "@/lib/nutrition-engine";
+import { compressImageFileToDataUrl } from "@/lib/image-utils";
 
 interface KitchenOption {
   id: string;
@@ -62,6 +64,9 @@ interface KitchenLogRecord {
   id: string;
   logDate: string;
   menuTitle: string;
+  menuDescription: string | null;
+  specialNotes: string | null;
+  photoUrl: string | null;
   portionsPlanned: number;
   portionsActual: number;
   status: string;
@@ -77,6 +82,9 @@ interface KitchenLogRecord {
   snapNatrium: number;
   snapZinc: number;
   snapVitA: number;
+  snapVitB1: number;
+  snapVitB2: number;
+  snapVitB3: number;
   snapVitC: number;
   snapTargetEnergi: number;
   snapTargetProtein: number;
@@ -104,6 +112,7 @@ interface KitchenLogRecord {
     protein: number;
     lemak: number;
     karbohidrat: number;
+    serat?: number;
   }[];
 }
 
@@ -133,6 +142,9 @@ export default function KitchenLogsPage() {
   const [editDate, setEditDate] = useState("");
   const [editTargetGroupId, setEditTargetGroupId] = useState("");
   const [editMenuTitle, setEditMenuTitle] = useState("");
+  const [editMenuDescription, setEditMenuDescription] = useState("");
+  const [editSpecialNotes, setEditSpecialNotes] = useState("");
+  const [editPhotoUrl, setEditPhotoUrl] = useState<string | null>(null);
   const [editPortionsPlanned, setEditPortionsPlanned] = useState(100);
   const [editPortionsActual, setEditPortionsActual] = useState(100);
   const [editNotes, setEditNotes] = useState("");
@@ -146,6 +158,9 @@ export default function KitchenLogsPage() {
   const [logDate, setLogDate] = useState("2026-12-09");
   const [targetGroupId, setTargetGroupId] = useState("");
   const [menuTitle, setMenuTitle] = useState("");
+  const [menuDescription, setMenuDescription] = useState("");
+  const [specialNotes, setSpecialNotes] = useState("");
+  const [photoUrl, setPhotoUrl] = useState<string | null>(null);
   const [portionsPlanned, setPortionsPlanned] = useState(500);
   const [portionsActual, setPortionsActual] = useState(495);
   const [oilAbsorptionPct, setOilAbsorptionPct] = useState(3);
@@ -241,6 +256,22 @@ export default function KitchenLogsPage() {
     );
   }
 
+  async function handleFileToPhoto(
+    e: React.ChangeEvent<HTMLInputElement>,
+    setter: (val: string | null) => void
+  ) {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const compressed = await compressImageFileToDataUrl(file, 900, 0.72);
+      setter(compressed);
+    } catch (err) {
+      setFeedback({ type: "err", text: err instanceof Error ? err.message : "Gagal memproses foto" });
+    } finally {
+      e.target.value = "";
+    }
+  }
+
   async function handleCreateLog(submitImmediately: boolean) {
     if (!kitchenId || !targetGroupId || !menuTitle.trim() || draftItems.length === 0) {
       setFeedback({ type: "err", text: "Lengkapi dapur, kelompok sasaran, nama menu, dan minimal 1 bahan." });
@@ -257,6 +288,9 @@ export default function KitchenLogsPage() {
           logDate,
           targetGroupId,
           menuTitle,
+          menuDescription: menuDescription.trim() || null,
+          specialNotes: specialNotes.trim() || null,
+          photoUrl,
           portionsPlanned,
           portionsActual,
           oilAbsorptionPct,
@@ -281,6 +315,9 @@ export default function KitchenLogsPage() {
             ? "Catatan gizi dapur berhasil disimpan dan diajukan untuk verifikasi Ahli Gizi!"
             : "Draft catatan gizi dapur berhasil disimpan.",
         });
+        setPhotoUrl(null);
+        setMenuDescription("");
+        setSpecialNotes("");
         setTab("history");
         refreshLogs();
       }
@@ -312,6 +349,9 @@ export default function KitchenLogsPage() {
     setEditDate(log.logDate.slice(0, 10));
     setEditTargetGroupId(log.targetGroup.id);
     setEditMenuTitle(log.menuTitle);
+    setEditMenuDescription(log.menuDescription || "");
+    setEditSpecialNotes(log.specialNotes || "");
+    setEditPhotoUrl(log.photoUrl || null);
     setEditPortionsPlanned(log.portionsPlanned);
     setEditPortionsActual(log.portionsActual);
     setEditNotes(log.notes || "");
@@ -375,6 +415,9 @@ export default function KitchenLogsPage() {
         logDate: editDate,
         targetGroupId: editTargetGroupId,
         menuTitle: editMenuTitle.trim(),
+        menuDescription: editMenuDescription.trim() || null,
+        specialNotes: editSpecialNotes.trim() || null,
+        photoUrl: editPhotoUrl,
         portionsPlanned: Math.max(1, editPortionsPlanned),
         portionsActual: Math.max(1, editPortionsActual),
         notes: editNotes,
@@ -401,7 +444,7 @@ export default function KitchenLogsPage() {
         setEditingLog(null);
         setFeedback({
           type: "ok",
-          text: `Catatan gizi "${editMenuTitle.trim()}" berhasil diperbarui dan dihitung ulang sesuai standar Juknis BGN.`,
+          text: `Catatan gizi "${editMenuTitle.trim()}" berhasil diperbarui dan dihitung ulang.`,
         });
         refreshLogs();
       }
@@ -708,6 +751,59 @@ export default function KitchenLogsPage() {
                 </div>
               )}
 
+              {/* Photo, Deskripsi & Catatan Khusus untuk Handbook PDF */}
+              <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 pt-2 border-t border-[#eef1ec]">
+                <div className="sm:col-span-4">
+                  <label className="block text-xs font-semibold text-[#52635b] mb-1">Foto Menu (Opsional)</label>
+                  {photoUrl ? (
+                    <div className="relative rounded-xl border border-[#dfe5de] overflow-hidden">
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img src={photoUrl} alt="Foto Menu" className="w-full h-24 object-cover" />
+                      <button
+                        type="button"
+                        onClick={() => setPhotoUrl(null)}
+                        className="absolute top-1.5 right-1.5 rounded-full bg-black/70 text-white p-1 cursor-pointer"
+                      >
+                        <X className="h-3 w-3" />
+                      </button>
+                    </div>
+                  ) : (
+                    <label className="flex flex-col items-center justify-center h-24 rounded-xl border-2 border-dashed border-[#cbd5cb] hover:border-emerald-700 bg-[#f9faf8] cursor-pointer text-center px-2">
+                      <Camera className="h-4 w-4 text-emerald-700 mb-1" />
+                      <span className="text-[11px] font-semibold text-[#14211b]">Unggah Foto Menu</span>
+                      <input
+                        type="file"
+                        accept="image/*"
+                        onChange={(e) => handleFileToPhoto(e, setPhotoUrl)}
+                        className="hidden"
+                      />
+                    </label>
+                  )}
+                </div>
+                <div className="sm:col-span-8 space-y-2">
+                  <div>
+                    <label className="block text-xs font-semibold text-[#52635b] mb-1">Deskripsi Menu (untuk Handbook PDF)</label>
+                    <textarea
+                      rows={2}
+                      value={menuDescription}
+                      onChange={(e) => setMenuDescription(e.target.value)}
+                      placeholder="Deskripsi singkat sajian menu harian..."
+                      className="w-full rounded-xl border border-[#dfe5de] bg-[#f9faf8] px-3 py-1.5 text-xs"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-[#52635b] mb-1">Catatan Khusus (Alergi / Balita)</label>
+                    <input
+                      type="text"
+                      value={specialNotes}
+                      onChange={(e) => setSpecialNotes(e.target.value)}
+                      placeholder="Misal: Substitusi nasi menjadi kentang untuk siswa alergi nasi."
+                      className="w-full rounded-xl border border-amber-200 bg-amber-50/40 px-3 py-1.5 text-xs"
+                    />
+                  </div>
+                </div>
+              </div>
+
               <div>
                 <label className="block text-xs font-semibold text-[#52635b] mb-1">
                   Catatan Operasional Dapur (Opsional)
@@ -741,27 +837,43 @@ export default function KitchenLogsPage() {
                     ({liveCalc.akgComparison?.percentages.energi ?? 0}% AKG)
                   </span>
                 </div>
-                <div className="mt-2 grid grid-cols-3 gap-2 text-xs font-num border-t border-white/15 pt-2.5">
+                <div className="mt-2 grid grid-cols-4 gap-1.5 text-xs font-num border-t border-white/15 pt-2.5">
                   <div>
-                    <div className="text-emerald-200/70">Protein</div>
-                    <div className="font-bold">{liveCalc.perPortion.protein}g ({liveCalc.akgComparison?.percentages.protein ?? 0}%)</div>
+                    <div className="text-[10px] text-emerald-200/70">Protein</div>
+                    <div className="font-bold">{liveCalc.perPortion.protein}g</div>
                   </div>
                   <div>
-                    <div className="text-emerald-200/70">Lemak</div>
+                    <div className="text-[10px] text-emerald-200/70">Lemak</div>
                     <div className="font-bold">{liveCalc.perPortion.lemak}g</div>
                   </div>
                   <div>
-                    <div className="text-emerald-200/70">Karbo</div>
+                    <div className="text-[10px] text-emerald-200/70">Karbo</div>
                     <div className="font-bold">{liveCalc.perPortion.karbohidrat}g</div>
+                  </div>
+                  <div>
+                    <div className="text-[10px] text-emerald-200/70">Serat</div>
+                    <div className="font-bold">{liveCalc.perPortion.serat}g</div>
                   </div>
                 </div>
               </div>
 
               <div className="text-xs text-[#52635b] space-y-1">
                 <div className="flex justify-between">
-                  <span>Serat / Besi (Fe) / Kalsium</span>
+                  <span>Ca / Fe / Zinc</span>
                   <span className="font-num font-semibold text-[#14211b]">
-                    {liveCalc.perPortion.serat}g / {liveCalc.perPortion.besi}mg / {liveCalc.perPortion.kalsium}mg
+                    {liveCalc.perPortion.kalsium} / {liveCalc.perPortion.besi} / {liveCalc.perPortion.zinc} mg
+                  </span>
+                </div>
+                <div className="flex justify-between">
+                  <span>Vit A / Vit C</span>
+                  <span className="font-num font-semibold text-[#14211b]">
+                    {liveCalc.perPortion.vitA} mcg / {liveCalc.perPortion.vitC} mg
+                  </span>
+                </div>
+                <div className="flex justify-between">
+                  <span>Vit B1 / B2 / B3</span>
+                  <span className="font-num font-semibold text-[#14211b]">
+                    {liveCalc.perPortion.vitB1 ?? 0} / {liveCalc.perPortion.vitB2 ?? 0} / {liveCalc.perPortion.vitB3 ?? 0} mg
                   </span>
                 </div>
                 <div className="flex justify-between">
@@ -836,9 +948,9 @@ export default function KitchenLogsPage() {
                     <th className="py-2.5 px-3">Tanggal &amp; Dapur</th>
                     <th className="py-2.5 px-2.5">Sasaran &amp; Menu</th>
                     <th className="py-2.5 px-2 text-right">Porsi</th>
-                    <th className="py-2.5 px-2 text-right">Energi</th>
-                    <th className="py-2.5 px-2 text-right">Protein</th>
-                    <th className="py-2.5 px-2">Kepatuhan &amp; Status</th>
+                    <th className="py-2.5 px-2 text-right">E / P / L</th>
+                    <th className="py-2.5 px-2 text-right">KH / Serat</th>
+                    <th className="py-2.5 px-2">Status</th>
                     <th className="py-2.5 px-3 text-right">Aksi</th>
                   </tr>
                 </thead>
@@ -852,20 +964,31 @@ export default function KitchenLogsPage() {
                         <div className="text-xs font-semibold text-emerald-900">{l.kitchen.name}</div>
                         <div className="text-[11px] text-[#52635b]">{l.kitchen.sppg.name}</div>
                       </td>
-                      <td className="py-2.5 px-2.5 max-w-[180px]">
-                        <div className="text-xs font-bold text-[#14211b] truncate">{l.targetGroup.name}</div>
+                      <td className="py-2.5 px-2.5 max-w-[200px]">
+                        <div className="text-xs font-bold text-[#14211b] flex items-center gap-1.5">
+                          <span className="truncate">{l.targetGroup.name}</span>
+                          {l.photoUrl && (
+                            <span title="Foto menu tersedia" className="inline-flex items-center text-emerald-700 shrink-0">
+                              <Camera className="h-3.5 w-3.5" />
+                            </span>
+                          )}
+                        </div>
                         <div className="text-[11px] text-[#52635b] truncate">{l.menuTitle}</div>
                       </td>
                       <td className="py-2.5 px-2 text-right font-num text-xs font-bold whitespace-nowrap">
                         {l.portionsActual.toLocaleString("id-ID")}
                       </td>
                       <td className="py-2.5 px-2 text-right font-num text-xs whitespace-nowrap">
-                        <div className="font-bold text-[#14211b]">{l.snapEnergi}</div>
-                        <div className="text-[10px] text-[#52635b]">{l.pctAkgEnergi}%</div>
+                        <div className="font-bold text-[#14211b]">{l.snapEnergi} kkal</div>
+                        <div className="text-[10px] text-[#52635b]">
+                          P {l.snapProtein}g • L {l.snapLemak}g
+                        </div>
                       </td>
                       <td className="py-2.5 px-2 text-right font-num text-xs whitespace-nowrap">
-                        <div className="font-bold text-[#14211b]">{l.snapProtein}g</div>
-                        <div className="text-[10px] text-[#52635b]">{l.pctAkgProtein}%</div>
+                        <div className="font-bold text-[#14211b]">{l.snapKarbo}g KH</div>
+                        <div className="text-[10px] text-[#52635b]">
+                          Serat {l.snapSerat}g • Vit C {l.snapVitC}mg
+                        </div>
                       </td>
                       <td className="py-2.5 px-2">
                         <div className="flex flex-col items-start gap-1">
@@ -966,18 +1089,53 @@ export default function KitchenLogsPage() {
                 )}
               </div>
 
-              <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5 text-center font-num">
+              {(detailLog.photoUrl || detailLog.menuDescription || detailLog.specialNotes) && (
+                <div className="grid grid-cols-1 sm:grid-cols-12 gap-4 items-start rounded-xl border border-[#e7ece6] bg-[#fbfcfa] p-3.5">
+                  {detailLog.photoUrl && (
+                    <div className="sm:col-span-4">
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img
+                        src={detailLog.photoUrl}
+                        alt={detailLog.menuTitle}
+                        className="w-full h-36 object-cover rounded-lg border border-[#dfe5de]"
+                      />
+                    </div>
+                  )}
+                  <div className={detailLog.photoUrl ? "sm:col-span-8 space-y-2" : "sm:col-span-12 space-y-2"}>
+                    <div className="text-xs font-bold text-[#14211b]">{detailLog.menuTitle}</div>
+                    {detailLog.menuDescription && (
+                      <p className="text-xs text-[#3b4c43]">{detailLog.menuDescription}</p>
+                    )}
+                    {detailLog.specialNotes && (
+                      <div className="rounded-lg bg-amber-50 border border-amber-200 px-2.5 py-1.5 text-[11px] text-amber-950">
+                        <strong>Catatan Khusus (Alergi / Balita):</strong> {detailLog.specialNotes}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {/* Full 14 Nutrients Grid */}
+              <div className="grid grid-cols-2 sm:grid-cols-7 gap-2 text-center font-num">
                 {[
-                  { k: "Energi", v: `${detailLog.snapEnergi} kkal`, sub: `${detailLog.pctAkgEnergi}% BGN` },
-                  { k: "Protein", v: `${detailLog.snapProtein} g`, sub: `${detailLog.pctAkgProtein}% BGN` },
-                  { k: "Lemak", v: `${detailLog.snapLemak} g`, sub: "per porsi" },
-                  { k: "Karbo", v: `${detailLog.snapKarbo} g`, sub: "per porsi" },
-                  { k: "Fe / Ca", v: `${detailLog.snapBesi} / ${detailLog.snapKalsium}`, sub: "mg" },
+                  { k: "Energi", v: `${detailLog.snapEnergi} kkal` },
+                  { k: "Protein", v: `${detailLog.snapProtein} g` },
+                  { k: "Lemak", v: `${detailLog.snapLemak} g` },
+                  { k: "Karbo", v: `${detailLog.snapKarbo} g` },
+                  { k: "Serat", v: `${detailLog.snapSerat} g` },
+                  { k: "Kalsium", v: `${detailLog.snapKalsium} mg` },
+                  { k: "Zat Besi", v: `${detailLog.snapBesi} mg` },
+                  { k: "Natrium", v: `${detailLog.snapNatrium} mg` },
+                  { k: "Zinc", v: `${detailLog.snapZinc} mg` },
+                  { k: "Vit A", v: `${detailLog.snapVitA} mcg` },
+                  { k: "Vit B1", v: `${detailLog.snapVitB1 ?? 0} mg` },
+                  { k: "Vit B2", v: `${detailLog.snapVitB2 ?? 0} mg` },
+                  { k: "Vit B3", v: `${detailLog.snapVitB3 ?? 0} mg` },
+                  { k: "Vit C", v: `${detailLog.snapVitC} mg` },
                 ].map((c) => (
-                  <div key={c.k} className="rounded-xl bg-[#f7f8f5] border border-[#e7ece6] p-2.5">
-                    <div className="text-[11px] font-sans text-[#52635b]">{c.k}</div>
+                  <div key={c.k} className="rounded-xl bg-[#f7f8f5] border border-[#e7ece6] p-2">
+                    <div className="text-[10px] font-sans text-[#52635b]">{c.k}</div>
                     <div className="text-xs font-bold text-[#14211b] mt-0.5">{c.v}</div>
-                    <div className="text-[10px] text-emerald-800">{c.sub}</div>
                   </div>
                 ))}
               </div>
@@ -991,7 +1149,8 @@ export default function KitchenLogsPage() {
                       <th className="py-2 px-2 text-right">Input</th>
                       <th className="py-2 px-2 text-right">BDD Eff.</th>
                       <th className="py-2 px-2 text-right">Energi</th>
-                      <th className="py-2 px-3 text-right">Protein</th>
+                      <th className="py-2 px-2 text-right">Prot</th>
+                      <th className="py-2 px-3 text-right">KH</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-[#eef1ec] font-num">
@@ -1004,7 +1163,8 @@ export default function KitchenLogsPage() {
                         <td className="py-2 px-2 text-right">{it.quantity} g</td>
                         <td className="py-2 px-2 text-right">{it.effectiveGrams} g</td>
                         <td className="py-2 px-2 text-right font-semibold">{it.energi} kkal</td>
-                        <td className="py-2 px-3 text-right">{it.protein} g</td>
+                        <td className="py-2 px-2 text-right">{it.protein} g</td>
+                        <td className="py-2 px-3 text-right">{it.karbohidrat} g</td>
                       </tr>
                     ))}
                   </tbody>
@@ -1066,7 +1226,7 @@ export default function KitchenLogsPage() {
         </div>
       )}
 
-      {/* Edit Kitchen Log Modal (Admin Pusat & Ahli Gizi — termasuk catatan VERIFIED) */}
+      {/* Edit Kitchen Log Modal (Admin Pusat & Ahli Gizi — termasuk catatan VERIFIED + Foto Menu) */}
       {editingLog && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
           <div className="bg-white rounded-2xl border border-[#dfe5de] max-w-4xl w-full max-h-[90vh] flex flex-col overflow-hidden shadow-2xl">
@@ -1076,7 +1236,7 @@ export default function KitchenLogsPage() {
                   Edit Pencatatan Gizi — {editingLog.kitchen.name}
                 </h3>
                 <p className="text-xs text-[#52635b]">
-                  Perubahan gramasi bahan atau sasaran otomatis menghitung ulang nilai gizi &amp; kepatuhan Standar Juknis BGN
+                  Perubahan gramasi, foto menu, deskripsi, atau catatan khusus otomatis diperbarui di Handbook Laporan SPPG
                 </p>
               </div>
               <button
@@ -1089,37 +1249,36 @@ export default function KitchenLogsPage() {
             </div>
 
             <div className="p-6 overflow-y-auto space-y-5">
-              {/* Live Recalculated Juknis BGN Strip */}
+              {/* Live Recalculated Full Nutrition Strip */}
               {editLiveCalc && (
-                <div className="rounded-xl bg-[#0f291e] text-white p-4 flex flex-wrap items-center justify-between gap-3">
-                  <div className="flex flex-wrap gap-5 font-num">
-                    <div>
-                      <div className="text-[10px] font-sans text-emerald-200/80">Energi</div>
-                      <div className="text-lg font-extrabold">{editLiveCalc.perPortion.energi} kkal</div>
-                      <div className="text-[10px] text-emerald-300">
-                        {editLiveCalc.akgComparison?.dailyPercentages.energi ?? 0}% AKG harian
+                <div className="rounded-xl bg-[#0f291e] text-white p-4 space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div className="flex flex-wrap gap-5 font-num">
+                      <div>
+                        <div className="text-[10px] font-sans text-emerald-200/80">Energi</div>
+                        <div className="text-lg font-extrabold">{editLiveCalc.perPortion.energi} kkal</div>
+                      </div>
+                      <div>
+                        <div className="text-[10px] font-sans text-emerald-200/80">Protein</div>
+                        <div className="text-lg font-extrabold">{editLiveCalc.perPortion.protein} g</div>
+                      </div>
+                      <div>
+                        <div className="text-[10px] font-sans text-emerald-200/80">Lemak / KH / Serat</div>
+                        <div className="text-sm font-bold mt-1">
+                          {editLiveCalc.perPortion.lemak}g / {editLiveCalc.perPortion.karbohidrat}g / {editLiveCalc.perPortion.serat}g
+                        </div>
+                      </div>
+                      <div>
+                        <div className="text-[10px] font-sans text-emerald-200/80">Vit A / C / B1-B2-B3</div>
+                        <div className="text-xs font-semibold mt-1 text-emerald-200">
+                          A:{editLiveCalc.perPortion.vitA} • C:{editLiveCalc.perPortion.vitC} • B:{editLiveCalc.perPortion.vitB1 ?? 0}/{editLiveCalc.perPortion.vitB2 ?? 0}/{editLiveCalc.perPortion.vitB3 ?? 0}
+                        </div>
                       </div>
                     </div>
-                    <div>
-                      <div className="text-[10px] font-sans text-emerald-200/80">Protein</div>
-                      <div className="text-lg font-extrabold">{editLiveCalc.perPortion.protein} g</div>
-                      <div className="text-[10px] text-emerald-300">
-                        Min BGN {editLiveCalc.akgComparison?.minTargets.protein ?? 0} g
-                      </div>
-                    </div>
-                    <div>
-                      <div className="text-[10px] font-sans text-emerald-200/80">Lemak / KH</div>
-                      <div className="text-sm font-bold mt-1">
-                        {editLiveCalc.perPortion.lemak}g / {editLiveCalc.perPortion.karbohidrat}g
-                      </div>
-                      <div className="text-[10px] text-emerald-200/70">
-                        BGN {editLiveCalc.akgComparison?.minTargets.energi}–{editLiveCalc.akgComparison?.maxTargets.energi} kkal
-                      </div>
-                    </div>
+                    {editLiveCalc.akgComparison && (
+                      <ComplianceBadge status={editLiveCalc.akgComparison.complianceStatus} />
+                    )}
                   </div>
-                  {editLiveCalc.akgComparison && (
-                    <ComplianceBadge status={editLiveCalc.akgComparison.complianceStatus} />
-                  )}
                 </div>
               )}
 
@@ -1136,7 +1295,7 @@ export default function KitchenLogsPage() {
                 </div>
                 <div className="sm:col-span-2">
                   <label className="block font-semibold text-[#52635b] mb-1">
-                    Kelompok Sasaran MBG (Standar Juknis BGN)
+                    Kelompok Porsi MBG
                   </label>
                   <select
                     value={editTargetGroupId}
@@ -1181,6 +1340,60 @@ export default function KitchenLogsPage() {
                     onChange={(e) => setEditPortionsActual(Number(e.target.value) || 1)}
                     className="w-full rounded-xl border border-[#dfe5de] bg-[#f9faf8] px-3 py-2 text-xs font-num font-bold"
                   />
+                </div>
+              </div>
+
+              {/* Photo, Deskripsi & Special Notes in Edit Modal */}
+              <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 text-xs">
+                <div className="sm:col-span-4">
+                  <label className="block font-semibold text-[#52635b] mb-1">Foto Menu (Handbook PDF)</label>
+                  {editPhotoUrl ? (
+                    <div className="relative rounded-xl border border-[#dfe5de] overflow-hidden">
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img src={editPhotoUrl} alt="Foto Menu" className="w-full h-28 object-cover" />
+                      <button
+                        type="button"
+                        onClick={() => setEditPhotoUrl(null)}
+                        className="absolute top-1.5 right-1.5 rounded-full bg-black/70 text-white p-1 cursor-pointer"
+                        title="Hapus foto"
+                      >
+                        <X className="h-3 w-3" />
+                      </button>
+                    </div>
+                  ) : (
+                    <label className="flex flex-col items-center justify-center h-28 rounded-xl border-2 border-dashed border-[#cbd5cb] hover:border-emerald-700 bg-[#f9faf8] cursor-pointer text-center px-2">
+                      <Camera className="h-5 w-5 text-emerald-700 mb-1" />
+                      <span className="text-[11px] font-semibold text-[#14211b]">Unggah Foto Menu</span>
+                      <input
+                        type="file"
+                        accept="image/*"
+                        onChange={(e) => handleFileToPhoto(e, setEditPhotoUrl)}
+                        className="hidden"
+                      />
+                    </label>
+                  )}
+                </div>
+                <div className="sm:col-span-8 space-y-2">
+                  <div>
+                    <label className="block font-semibold text-[#52635b] mb-1">Deskripsi Menu</label>
+                    <textarea
+                      rows={2}
+                      value={editMenuDescription}
+                      onChange={(e) => setEditMenuDescription(e.target.value)}
+                      placeholder="Deskripsi sajian menu yang tampil di Handbook PDF..."
+                      className="w-full rounded-xl border border-[#dfe5de] bg-[#f9faf8] px-3 py-1.5 text-xs"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-semibold text-[#52635b] mb-1">Catatan Khusus (Alergi / Balita)</label>
+                    <input
+                      type="text"
+                      value={editSpecialNotes}
+                      onChange={(e) => setEditSpecialNotes(e.target.value)}
+                      placeholder="Catatan substitusi alergi atau menu khusus balita..."
+                      className="w-full rounded-xl border border-amber-200 bg-amber-50/40 px-3 py-1.5 text-xs"
+                    />
+                  </div>
                 </div>
               </div>
 
@@ -1313,7 +1526,7 @@ export default function KitchenLogsPage() {
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-[#52635b] mb-1">Catatan</label>
+                <label className="block text-xs font-semibold text-[#52635b] mb-1">Catatan Operasional</label>
                 <textarea
                   rows={2}
                   value={editNotes}

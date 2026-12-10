@@ -9,6 +9,7 @@ interface SeedFood {
   name: string;
   category: FoodCategory;
   source: FoodSource;
+  sourceYear?: number;
   bddPct: number;
   rawToCookedFactor: number;
   energi: number;
@@ -569,8 +570,233 @@ const FOOD_ITEMS: SeedFood[] = [
   {
     code: "ING-K001", name: "Biskuit Marie / Regal (Kemasan)", category: "KEMASAN_ING", source: "CUSTOM_ING",
     bddPct: 100, rawToCookedFactor: 1.0, energi: 445, protein: 7.5, lemak: 12.5, karbohidrat: 75.5, serat: 1.8,
-    kalsium: 60, fosfor: 95, besi: 2.0, natrium: 310, kalium: 110, zinc: 0.6, vitA: 0, vitC: 0,
+    kalsium: 60, fosfor: 95, besi: 2.0, natrium: 310, kalium: 110, zinc: 0.6, vitA: 0, vitB1: 0.12, vitB2: 0.08, vitB3: 1.4, vitC: 0,
     urts: [{ unitName: "keping", gramsPerUnit: 8 }, { unitName: "bungkus 12g", gramsPerUnit: 12 }],
+  },
+
+  // === TAMBAHAN KURASI TKPI 2019 & TKPI 2017 (KEMENKES RI) ===
+  {
+    code: "TKPI19-E001", name: "Daging Ayam Ras, Tanpa Tulang (Ayam Giling / Fillet)", category: "HEWANI_DAGING", source: "TKPI", sourceYear: 2019,
+    bddPct: 100, rawToCookedFactor: 1.25, energi: 150, protein: 22.5, lemak: 6.0, karbohidrat: 0, serat: 0,
+    kalsium: 13, fosfor: 200, besi: 1.2, natrium: 74, kalium: 256, zinc: 1.1, vitA: 18, vitB1: 0.08, vitB2: 0.14, vitB3: 9.6, vitC: 0,
+    notes: "TKPI 2019 — Acuan resmi ayam giling & daging ayam ras tanpa tulang (BDD 100%)",
+    urts: [{ unitName: "potong sedang", gramsPerUnit: 50 }, { unitName: "sdm ayam giling", gramsPerUnit: 15 }],
+  },
+  {
+    code: "TKPI19-E002", name: "Daging Sapi Giling, Tanpa Lemak", category: "HEWANI_DAGING", source: "TKPI", sourceYear: 2019,
+    bddPct: 100, rawToCookedFactor: 1.35, energi: 174, protein: 20.6, lemak: 9.5, karbohidrat: 0, serat: 0,
+    kalsium: 12, fosfor: 180, besi: 2.6, natrium: 66, kalium: 318, zinc: 4.2, vitA: 10, vitB1: 0.07, vitB2: 0.18, vitB3: 5.2, vitC: 0,
+    notes: "TKPI 2019 — Daging sapi giling segar (BDD 100%)", urts: [{ unitName: "sdm", gramsPerUnit: 15 }],
+  },
+  {
+    code: "TKPI19-E003", name: "Kornet Daging Sapi (Kaleng)", category: "HEWANI_DAGING", source: "TKPI", sourceYear: 2019,
+    bddPct: 100, rawToCookedFactor: 1.0, energi: 241, protein: 16.0, lemak: 18.0, karbohidrat: 3.5, serat: 0,
+    kalsium: 14, fosfor: 120, besi: 2.1, natrium: 960, kalium: 160, zinc: 3.0, vitA: 0, vitB1: 0.03, vitB2: 0.15, vitB3: 2.5, vitC: 0,
+    notes: "TKPI 2019", urts: [{ unitName: "sdm", gramsPerUnit: 20 }],
+  },
+  {
+    code: "TKPI19-E004", name: "Sosis Daging Ayam / Sapi", category: "HEWANI_DAGING", source: "TKPI", sourceYear: 2019,
+    bddPct: 100, rawToCookedFactor: 1.0, energi: 256, protein: 13.5, lemak: 19.2, karbohidrat: 7.4, serat: 0,
+    kalsium: 22, fosfor: 145, besi: 1.3, natrium: 810, kalium: 180, zinc: 1.5, vitA: 0, vitB1: 0.06, vitB2: 0.12, vitB3: 2.6, vitC: 0,
+    notes: "TKPI 2019", urts: [{ unitName: "buah", gramsPerUnit: 35 }],
+  },
+  {
+    code: "TKPI19-E005", name: "Nugget Ayam, Mentah / Beku", category: "HEWANI_DAGING", source: "TKPI", sourceYear: 2019,
+    bddPct: 100, rawToCookedFactor: 1.0, energi: 245, protein: 14.2, lemak: 13.8, karbohidrat: 16.0, serat: 0.6,
+    kalsium: 18, fosfor: 155, besi: 0.9, natrium: 520, kalium: 210, zinc: 0.9, vitA: 12, vitB1: 0.08, vitB2: 0.11, vitB3: 4.5, vitC: 0,
+    notes: "TKPI 2019", urts: [{ unitName: "pcs", gramsPerUnit: 20 }],
+  },
+  {
+    code: "TKPI19-F001", name: "Ikan Mujair, Segar", category: "HEWANI_IKAN", source: "TKPI", sourceYear: 2019,
+    bddPct: 80, rawToCookedFactor: 1.3, energi: 89, protein: 18.7, lemak: 1.0, karbohidrat: 0, serat: 0,
+    kalsium: 96, fosfor: 209, besi: 1.5, natrium: 55, kalium: 300, zinc: 0.9, vitA: 20, vitB1: 0.03, vitB2: 0.10, vitB3: 3.1, vitC: 0,
+    notes: "TKPI 2019", urts: [{ unitName: "ekor sedang", gramsPerUnit: 100 }],
+  },
+  {
+    code: "TKPI19-F002", name: "Ikan Bandeng, Segar", category: "HEWANI_IKAN", source: "TKPI", sourceYear: 2019,
+    bddPct: 80, rawToCookedFactor: 1.25, energi: 123, protein: 20.0, lemak: 4.8, karbohidrat: 0, serat: 0,
+    kalsium: 20, fosfor: 150, besi: 2.0, natrium: 67, kalium: 271, zinc: 0.9, vitA: 45, vitB1: 0.05, vitB2: 0.10, vitB3: 6.4, vitC: 0,
+    notes: "TKPI 2019", urts: [{ unitName: "potong sedang", gramsPerUnit: 60 }],
+  },
+  {
+    code: "TKPI19-F003", name: "Ikan Gabus, Segar", category: "HEWANI_IKAN", source: "TKPI", sourceYear: 2019,
+    bddPct: 64, rawToCookedFactor: 1.25, energi: 80, protein: 16.2, lemak: 0.5, karbohidrat: 2.6, serat: 0,
+    kalsium: 170, fosfor: 139, besi: 0.1, natrium: 65, kalium: 254, zinc: 1.2, vitA: 335, vitB1: 0.40, vitB2: 0.10, vitB3: 2.4, vitC: 0,
+    notes: "TKPI 2019 — Sumber albumin tinggi untuk balita & anak", urts: [],
+  },
+  {
+    code: "TKPI19-F004", name: "Ikan Cakalang, Segar", category: "HEWANI_IKAN", source: "TKPI", sourceYear: 2019,
+    bddPct: 80, rawToCookedFactor: 1.25, energi: 107, protein: 19.6, lemak: 0.7, karbohidrat: 5.5, serat: 0,
+    kalsium: 23, fosfor: 242, besi: 4.0, natrium: 60, kalium: 380, zinc: 1.0, vitA: 24, vitB1: 0.05, vitB2: 0.12, vitB3: 11.2, vitC: 0,
+    notes: "TKPI 2019", urts: [],
+  },
+  {
+    code: "TKPI17-F005", name: "Ikan Dori / Patin Fillet, Tanpa Tulang", category: "HEWANI_IKAN", source: "TKPI", sourceYear: 2017,
+    bddPct: 100, rawToCookedFactor: 1.25, energi: 110, protein: 17.5, lemak: 4.2, karbohidrat: 0, serat: 0,
+    kalsium: 28, fosfor: 175, besi: 1.1, natrium: 58, kalium: 295, zinc: 0.8, vitA: 30, vitB1: 0.12, vitB2: 0.09, vitB3: 2.8, vitC: 0,
+    notes: "TKPI 2017 — Fillet ikan tanpa tulang (BDD 100%)", urts: [],
+  },
+  {
+    code: "TKPI17-G001", name: "Telur Bebek / Itik, Segar", category: "HEWANI_TELUR", source: "TKPI", sourceYear: 2017,
+    bddPct: 90, rawToCookedFactor: 1.0, energi: 187, protein: 10.9, lemak: 12.4, karbohidrat: 7.9, serat: 0,
+    kalsium: 64, fosfor: 200, besi: 3.8, natrium: 146, kalium: 222, zinc: 1.4, vitA: 370, vitB1: 0.18, vitB2: 0.40, vitB3: 0.2, vitC: 0,
+    notes: "TKPI 2017", urts: [{ unitName: "butir", gramsPerUnit: 65 }],
+  },
+  {
+    code: "TKPI19-A001", name: "Tepung Terigu (Protein Sedang)", category: "SEREALIA", source: "TKPI", sourceYear: 2019,
+    bddPct: 100, rawToCookedFactor: 1.0, energi: 333, protein: 9.0, lemak: 1.0, karbohidrat: 77.2, serat: 0.3,
+    kalsium: 22, fosfor: 150, besi: 1.3, natrium: 2, kalium: 107, zinc: 0.7, vitA: 0, vitB1: 0.10, vitB2: 0.07, vitB3: 1.0, vitC: 0,
+    notes: "TKPI 2019 — Wajib dihitung sebagai komponen karbohidrat/baluran", urts: [{ unitName: "sdm", gramsPerUnit: 10 }],
+  },
+  {
+    code: "TKPI19-A002", name: "Tepung Maizena (Pati Jagung)", category: "SEREALIA", source: "TKPI", sourceYear: 2019,
+    bddPct: 100, rawToCookedFactor: 1.0, energi: 341, protein: 0.3, lemak: 0.1, karbohidrat: 85.0, serat: 0.9,
+    kalsium: 20, fosfor: 30, besi: 1.5, natrium: 9, kalium: 3, zinc: 0.1, vitA: 0, vitB1: 0.01, vitB2: 0.02, vitB3: 0.1, vitC: 0,
+    notes: "TKPI 2019 — Wajib dihitung", urts: [{ unitName: "sdm", gramsPerUnit: 10 }],
+  },
+  {
+    code: "TKPI19-A003", name: "Tepung Tapioka / Kanji", category: "SEREALIA", source: "TKPI", sourceYear: 2019,
+    bddPct: 100, rawToCookedFactor: 1.0, energi: 363, protein: 1.1, lemak: 0.5, karbohidrat: 88.2, serat: 0.9,
+    kalsium: 84, fosfor: 125, besi: 1.0, natrium: 1, kalium: 11, zinc: 0.1, vitA: 0, vitB1: 0.04, vitB2: 0.01, vitB3: 0.2, vitC: 0,
+    notes: "TKPI 2019 — Wajib dihitung", urts: [{ unitName: "sdm", gramsPerUnit: 10 }],
+  },
+  {
+    code: "TKPI19-A004", name: "Tepung Beras, Mentah", category: "SEREALIA", source: "TKPI", sourceYear: 2019,
+    bddPct: 100, rawToCookedFactor: 1.0, energi: 353, protein: 7.0, lemak: 0.5, karbohidrat: 80.0, serat: 2.4,
+    kalsium: 5, fosfor: 140, besi: 0.8, natrium: 5, kalium: 76, zinc: 0.8, vitA: 0, vitB1: 0.12, vitB2: 0.05, vitB3: 2.6, vitC: 0,
+    notes: "TKPI 2019 — Wajib dihitung", urts: [{ unitName: "sdm", gramsPerUnit: 10 }],
+  },
+  {
+    code: "TKPI19-A005", name: "Tepung Panir / Roti Kering", category: "SEREALIA", source: "TKPI", sourceYear: 2019,
+    bddPct: 100, rawToCookedFactor: 1.0, energi: 395, protein: 13.3, lemak: 5.3, karbohidrat: 72.0, serat: 4.5,
+    kalsium: 183, fosfor: 147, besi: 4.5, natrium: 680, kalium: 196, zinc: 1.2, vitA: 0, vitB1: 0.35, vitB2: 0.24, vitB3: 4.1, vitC: 0,
+    notes: "TKPI 2019 — Wajib dihitung", urts: [{ unitName: "sdm", gramsPerUnit: 10 }],
+  },
+  {
+    code: "TKPI19-A006", name: "Roti Burger / Roti Manis Polos", category: "SEREALIA", source: "TKPI", sourceYear: 2019,
+    bddPct: 100, rawToCookedFactor: 1.0, energi: 278, protein: 8.6, lemak: 4.2, karbohidrat: 51.5, serat: 2.2,
+    kalsium: 95, fosfor: 88, besi: 2.1, natrium: 460, kalium: 115, zinc: 0.8, vitA: 0, vitB1: 0.22, vitB2: 0.15, vitB3: 2.8, vitC: 0,
+    notes: "TKPI 2019 — Acuan roti burger / bakpao / roti polos SPPG", urts: [{ unitName: "pcs", gramsPerUnit: 55 }],
+  },
+  {
+    code: "TKPI17-A007", name: "Kwetiau / Mie Basah, Segar", category: "SEREALIA", source: "TKPI", sourceYear: 2017,
+    bddPct: 100, rawToCookedFactor: 1.0, energi: 138, protein: 2.8, lemak: 1.1, karbohidrat: 28.5, serat: 0.8,
+    kalsium: 14, fosfor: 22, besi: 0.6, natrium: 120, kalium: 28, zinc: 0.3, vitA: 0, vitB1: 0.04, vitB2: 0.02, vitB3: 0.5, vitC: 0,
+    notes: "TKPI 2017", urts: [],
+  },
+  {
+    code: "TKPI17-A008", name: "Talas, Segar", category: "UMBI", source: "TKPI", sourceYear: 2017,
+    bddPct: 85, rawToCookedFactor: 1.0, energi: 108, protein: 1.4, lemak: 0.4, karbohidrat: 25.0, serat: 0.9,
+    kalsium: 47, fosfor: 67, besi: 0.7, natrium: 10, kalium: 448, zinc: 0.3, vitA: 7, vitB1: 0.06, vitB2: 0.04, vitB3: 1.0, vitC: 4,
+    notes: "TKPI 2017", urts: [],
+  },
+  {
+    code: "TKPI19-C001", name: "Kacang Polong (Kapri Biji), Segar", category: "KACANG", source: "TKPI", sourceYear: 2019,
+    bddPct: 100, rawToCookedFactor: 1.0, energi: 81, protein: 5.4, lemak: 0.4, karbohidrat: 14.5, serat: 5.1,
+    kalsium: 25, fosfor: 108, besi: 1.5, natrium: 5, kalium: 244, zinc: 1.2, vitA: 38, vitB1: 0.27, vitB2: 0.13, vitB3: 2.1, vitC: 40,
+    notes: "TKPI 2019", urts: [{ unitName: "pcs kemasan 25g", gramsPerUnit: 25 }],
+  },
+  {
+    code: "TKPI17-C002", name: "Oncom Merah (Kacang Tanah)", category: "KACANG", source: "TKPI", sourceYear: 2017,
+    bddPct: 100, rawToCookedFactor: 1.0, energi: 187, protein: 13.0, lemak: 6.0, karbohidrat: 22.6, serat: 2.4,
+    kalsium: 96, fosfor: 115, besi: 27.0, natrium: 10, kalium: 145, zinc: 1.6, vitA: 0, vitB1: 0.09, vitB2: 0.14, vitB3: 1.6, vitC: 0,
+    notes: "TKPI 2017", urts: [{ unitName: "potong", gramsPerUnit: 40 }],
+  },
+  {
+    code: "TKPI19-C003", name: "Kacang Kedelai, Kering", category: "KACANG", source: "TKPI", sourceYear: 2019,
+    bddPct: 100, rawToCookedFactor: 0.5, energi: 381, protein: 40.4, lemak: 16.7, karbohidrat: 24.9, serat: 3.2,
+    kalsium: 222, fosfor: 682, besi: 10.0, natrium: 2, kalium: 1504, zinc: 3.9, vitA: 11, vitB1: 0.52, vitB2: 0.30, vitB3: 2.2, vitC: 0,
+    notes: "TKPI 2019", urts: [],
+  },
+  {
+    code: "TKPI19-D001", name: "Selada Keriting / Daun Selada, Segar", category: "SAYUR", source: "TKPI", sourceYear: 2019,
+    bddPct: 70, rawToCookedFactor: 1.0, energi: 18, protein: 1.2, lemak: 0.2, karbohidrat: 2.9, serat: 1.8,
+    kalsium: 22, fosfor: 25, besi: 0.5, natrium: 19, kalium: 186, zinc: 0.2, vitA: 162, vitB1: 0.04, vitB2: 0.08, vitB3: 0.3, vitC: 8,
+    notes: "TKPI 2019", urts: [],
+  },
+  {
+    code: "TKPI19-D002", name: "Daun Bawang, Segar", category: "SAYUR", source: "TKPI", sourceYear: 2019,
+    bddPct: 67, rawToCookedFactor: 1.0, energi: 41, protein: 2.0, lemak: 0.3, karbohidrat: 7.8, serat: 2.1,
+    kalsium: 60, fosfor: 40, besi: 2.3, natrium: 30, kalium: 226, zinc: 0.4, vitA: 136, vitB1: 0.09, vitB2: 0.08, vitB3: 0.5, vitC: 11,
+    notes: "TKPI 2019", urts: [],
+  },
+  {
+    code: "TKPI19-D003", name: "Seledri, Segar", category: "SAYUR", source: "TKPI", sourceYear: 2019,
+    bddPct: 63, rawToCookedFactor: 1.0, energi: 23, protein: 1.0, lemak: 0.1, karbohidrat: 4.6, serat: 2.0,
+    kalsium: 50, fosfor: 40, besi: 1.0, natrium: 96, kalium: 326, zinc: 0.2, vitA: 130, vitB1: 0.03, vitB2: 0.06, vitB3: 0.4, vitC: 11,
+    notes: "TKPI 2019", urts: [],
+  },
+  {
+    code: "TKPI19-D004", name: "Labu Kuning / Waluh, Segar", category: "SAYUR", source: "TKPI", sourceYear: 2019,
+    bddPct: 77, rawToCookedFactor: 1.0, energi: 51, protein: 1.7, lemak: 0.5, karbohidrat: 10.0, serat: 2.7,
+    kalsium: 40, fosfor: 180, besi: 0.7, natrium: 280, kalium: 220, zinc: 0.3, vitA: 180, vitB1: 0.08, vitB2: 0.05, vitB3: 0.6, vitC: 2,
+    notes: "TKPI 2019", urts: [],
+  },
+  {
+    code: "TKPI17-D005", name: "Terong Ungu, Segar", category: "SAYUR", source: "TKPI", sourceYear: 2017,
+    bddPct: 87, rawToCookedFactor: 1.0, energi: 28, protein: 1.1, lemak: 0.2, karbohidrat: 5.5, serat: 2.1,
+    kalsium: 15, fosfor: 37, besi: 0.4, natrium: 9, kalium: 190, zinc: 0.2, vitA: 30, vitB1: 0.04, vitB2: 0.05, vitB3: 0.6, vitC: 5,
+    notes: "TKPI 2017", urts: [],
+  },
+  {
+    code: "TKPI19-D006", name: "Jamur Tiram, Segar", category: "SAYUR", source: "TKPI", sourceYear: 2019,
+    bddPct: 95, rawToCookedFactor: 1.2, energi: 30, protein: 1.9, lemak: 0.1, karbohidrat: 5.5, serat: 3.6,
+    kalsium: 9, fosfor: 83, besi: 0.7, natrium: 18, kalium: 226, zinc: 0.7, vitA: 0, vitB1: 0.10, vitB2: 0.35, vitB3: 4.9, vitC: 5,
+    notes: "TKPI 2019", urts: [],
+  },
+  {
+    code: "TKPI17-D007", name: "Jamur Kuping, Segar", category: "SAYUR", source: "TKPI", sourceYear: 2017,
+    bddPct: 100, rawToCookedFactor: 1.0, energi: 21, protein: 3.8, lemak: 0.6, karbohidrat: 0.9, serat: 5.1,
+    kalsium: 3, fosfor: 94, besi: 1.7, natrium: 9, kalium: 43, zinc: 0.5, vitA: 0, vitB1: 0.08, vitB2: 0.20, vitB3: 1.2, vitC: 0,
+    notes: "TKPI 2017", urts: [],
+  },
+  {
+    code: "TKPI19-D008", name: "Kapri Muda, Segar", category: "SAYUR", source: "TKPI", sourceYear: 2019,
+    bddPct: 90, rawToCookedFactor: 1.0, energi: 42, protein: 3.3, lemak: 0.2, karbohidrat: 9.0, serat: 2.6,
+    kalsium: 62, fosfor: 90, besi: 2.1, natrium: 4, kalium: 200, zinc: 0.5, vitA: 64, vitB1: 0.15, vitB2: 0.08, vitB3: 0.6, vitC: 60,
+    notes: "TKPI 2019", urts: [],
+  },
+  {
+    code: "TKPI19-H001", name: "Kurma, Kering", category: "BUAH", source: "TKPI", sourceYear: 2019,
+    bddPct: 88, rawToCookedFactor: 1.0, energi: 299, protein: 2.9, lemak: 0.4, karbohidrat: 71.0, serat: 6.7,
+    kalsium: 52, fosfor: 60, besi: 1.2, natrium: 3, kalium: 656, zinc: 0.4, vitA: 5, vitB1: 0.05, vitB2: 0.06, vitB3: 1.6, vitC: 0,
+    notes: "TKPI 2019", urts: [{ unitName: "butir", gramsPerUnit: 8 }],
+  },
+  {
+    code: "TKPI19-H002", name: "Alpukat, Segar", category: "BUAH", source: "TKPI", sourceYear: 2019,
+    bddPct: 61, rawToCookedFactor: 1.0, energi: 85, protein: 0.9, lemak: 6.5, karbohidrat: 7.7, serat: 1.4,
+    kalsium: 10, fosfor: 20, besi: 0.9, natrium: 2, kalium: 278, zinc: 0.4, vitA: 180, vitB1: 0.05, vitB2: 0.12, vitB3: 1.7, vitC: 13,
+    notes: "TKPI 2019", urts: [],
+  },
+  {
+    code: "TKPI17-H003", name: "Stroberi, Segar", category: "BUAH", source: "TKPI", sourceYear: 2017,
+    bddPct: 96, rawToCookedFactor: 1.0, energi: 32, protein: 0.8, lemak: 0.5, karbohidrat: 8.3, serat: 2.0,
+    kalsium: 28, fosfor: 27, besi: 0.8, natrium: 1, kalium: 153, zinc: 0.1, vitA: 6, vitB1: 0.02, vitB2: 0.03, vitB3: 0.4, vitC: 60,
+    notes: "TKPI 2017", urts: [],
+  },
+  {
+    code: "TKPI17-H004", name: "Sawo, Segar", category: "BUAH", source: "TKPI", sourceYear: 2017,
+    bddPct: 79, rawToCookedFactor: 1.0, energi: 92, protein: 0.5, lemak: 1.1, karbohidrat: 22.4, serat: 5.3,
+    kalsium: 25, fosfor: 12, besi: 1.0, natrium: 12, kalium: 193, zinc: 0.1, vitA: 60, vitB1: 0.01, vitB2: 0.02, vitB3: 0.2, vitC: 21,
+    notes: "TKPI 2017", urts: [],
+  },
+  {
+    code: "TKPI19-J001", name: "Mayones (Kemasan / Sachet)", category: "MINYAK_LEMAK", source: "TKPI", sourceYear: 2019,
+    bddPct: 100, rawToCookedFactor: 1.0, energi: 680, protein: 1.0, lemak: 74.8, karbohidrat: 0.6, serat: 0,
+    kalsium: 8, fosfor: 21, besi: 0.2, natrium: 635, kalium: 20, zinc: 0.2, vitA: 45, vitB1: 0.01, vitB2: 0.03, vitB3: 0, vitC: 0,
+    notes: "TKPI 2019 — Acuan mayones sachet burger/salad", urts: [{ unitName: "sachet", gramsPerUnit: 12 }],
+  },
+  {
+    code: "TKPI19-S001", name: "Yoghurt Plain / Susu Fermentasi", category: "SUSU", source: "TKPI", sourceYear: 2019,
+    bddPct: 100, rawToCookedFactor: 1.0, energi: 52, protein: 3.3, lemak: 2.5, karbohidrat: 4.0, serat: 0,
+    kalsium: 120, fosfor: 90, besi: 0.1, natrium: 45, kalium: 155, zinc: 0.6, vitA: 22, vitB1: 0.04, vitB2: 0.15, vitB3: 0.1, vitC: 1,
+    notes: "TKPI 2019", urts: [{ unitName: "cup 100ml", gramsPerUnit: 100 }],
+  },
+  {
+    code: "TKPI17-S002", name: "Susu Bubuk Full Cream", category: "SUSU", source: "TKPI", sourceYear: 2017,
+    bddPct: 100, rawToCookedFactor: 1.0, energi: 513, protein: 24.6, lemak: 30.0, karbohidrat: 36.2, serat: 0,
+    kalsium: 904, fosfor: 694, besi: 0.6, natrium: 380, kalium: 1330, zinc: 3.3, vitA: 471, vitB1: 0.29, vitB2: 1.20, vitB3: 0.6, vitC: 6,
+    notes: "TKPI 2017", urts: [{ unitName: "sdm", gramsPerUnit: 10 }],
   },
 ];
 
@@ -633,15 +859,17 @@ async function main() {
   }
   console.log("✓ 2 kategori porsi Juknis BGN siap (Porsi Besar & Porsi Kecil)");
 
-  // 2. Seed Food Items (TKPI / DKBM / ING) + URT
+  // 2. Seed Food Items (TKPI 2017 / TKPI 2019 / DKBM / ING) + URT
   const foodMap = new Map<string, FoodNutrientSource & { id: string }>();
   for (const f of FOOD_ITEMS) {
-    const { urts, ...foodData } = f;
+    const { urts, sourceYear, ...foodData } = f;
+    const resolvedYear = sourceYear ?? (f.source === "TKPI" ? 2019 : null);
     const saved = await prisma.foodItem.upsert({
       where: { code: f.code },
-      update: foodData,
+      update: { ...foodData, sourceYear: resolvedYear },
       create: {
         ...foodData,
+        sourceYear: resolvedYear,
         urtConversions: urts.length > 0 ? { create: urts } : undefined,
       },
     });
@@ -653,45 +881,53 @@ async function main() {
     }
     foodMap.set(saved.code, saved);
   }
-  console.log(`✓ ${FOOD_ITEMS.length} bahan pangan TKPI/DKBM/ING + satuan URT siap`);
+  console.log(`✓ ${FOOD_ITEMS.length} bahan pangan TKPI 2017/2019, DKBM & ING + satuan URT siap`);
 
-  // 3. Seed 4 Real SPPG & Kitchen Units (dari Folder Google Drive Menu)
+  // 3. Seed 4 Real SPPG & Kitchen Units dengan Kop Resmi MBG BGN
   const sppgData = [
     {
       code: "SPPG-CPK-02",
-      name: "SPPG Cipaku 2",
-      region: "Jawa Barat",
-      address: "Unit Dapur SPPG Cipaku 2",
-      headName: "Kepala SPPG Cipaku 2",
-      nutritionistName: "Ahli Gizi SPPG Cipaku 2",
-      letterheadNote: "Satuan Pelayanan Pemenuhan Gizi — SPPG Cipaku 2",
+      name: "SPPG CIPAKU 02",
+      region: "Kec. Paseh, Kab. Bandung, Jawa Barat",
+      address: "Jalan batu jengkol, RT 01 RW 14 Desa Cipaku Kecamatan Paseh Kabupaten Bandung Jawa Barat 40383",
+      phone: "08812273962",
+      email: "sppgcipaku2@gmail.com",
+      headName: "Kepala SPPG Cipaku 02",
+      nutritionistName: "Ahli Gizi SPPG Cipaku 02",
+      letterheadNote: "SATUAN PELAYANAN PEMENUHAN GIZI",
     },
     {
       code: "SPPG-CPJ-02",
-      name: "SPPG Cipeujeuh 2",
-      region: "Jawa Barat",
-      address: "Unit Dapur SPPG Cipeujeuh 2",
-      headName: "Kepala SPPG Cipeujeuh 2",
-      nutritionistName: "Ahli Gizi SPPG Cipeujeuh 2",
-      letterheadNote: "Satuan Pelayanan Pemenuhan Gizi — SPPG Cipeujeuh 2",
+      name: "SPPG BANDUNG PACET CIPEUJEUH 02",
+      region: "Kec. Ciparay, Kab. Bandung, Jawa Barat",
+      address: "Kp. Butul Girang Rt 01/ Rw 05, Kelurahan Cipeujeuh, Kecamatan Ciparay, Kabupaten Bandung, 40385",
+      phone: "085862809160",
+      email: "sppgcipeujeuh02@gmail.com",
+      headName: "Kepala SPPG Cipeujeuh 02",
+      nutritionistName: "Ahli Gizi SPPG Cipeujeuh 02",
+      letterheadNote: "SATUAN PELAYANAN PEMENUHAN GIZI",
     },
     {
       code: "SPPG-MKS-01",
-      name: "SPPG Mekarsari",
-      region: "Jawa Barat",
-      address: "Unit Dapur SPPG Mekarsari",
-      headName: "Kepala SPPG Mekarsari",
-      nutritionistName: "Ahli Gizi SPPG Mekarsari",
-      letterheadNote: "Satuan Pelayanan Pemenuhan Gizi — SPPG Mekarsari",
+      name: "SPPG BANDUNG PACET MEKARSARI 1",
+      region: "Kec. Pacet, Kab. Bandung, Jawa Barat",
+      address: "Kp. Sukanagara RT 004 RW 006 Desa. Mekarsari, Kec. Pacet, Kab. Bandung, Jawa Barat 40385",
+      phone: null as string | null,
+      email: null as string | null,
+      headName: "Kepala SPPG Mekarsari 1",
+      nutritionistName: "Ahli Gizi SPPG Mekarsari 1",
+      letterheadNote: "SATUAN PELAYANAN PEMENUHAN GIZI",
     },
     {
       code: "SPPG-SKM-01",
-      name: "SPPG Sukamukti",
-      region: "Jawa Barat",
-      address: "Unit Dapur SPPG Sukamukti",
+      name: "SPPG SUKAMUKTI 01",
+      region: "Kab. Bandung, Jawa Barat",
+      address: "Desa Sukamukti, Kabupaten Bandung, Jawa Barat",
+      phone: null as string | null,
+      email: null as string | null,
       headName: "Kepala SPPG Sukamukti",
       nutritionistName: "Ahli Gizi SPPG Sukamukti",
-      letterheadNote: "Satuan Pelayanan Pemenuhan Gizi — SPPG Sukamukti",
+      letterheadNote: "SATUAN PELAYANAN PEMENUHAN GIZI",
     },
   ];
 
@@ -699,7 +935,14 @@ async function main() {
   for (const s of sppgData) {
     const saved = await prisma.sppg.upsert({
       where: { code: s.code },
-      update: {},
+      update: {
+        name: s.name,
+        region: s.region,
+        address: s.address,
+        phone: s.phone,
+        email: s.email,
+        letterheadNote: s.letterheadNote,
+      },
       create: s,
     });
     sppgMap.set(saved.code, saved);

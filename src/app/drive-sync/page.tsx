@@ -14,6 +14,10 @@ import {
   Info,
   Zap,
   Square,
+  Camera,
+  X,
+  Baby,
+  AlertTriangle,
 } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
 import { ComplianceBadge } from "@/components/StatusBadge";
@@ -23,7 +27,13 @@ import {
   type TargetGroupRef,
   type WeightInputMode,
 } from "@/lib/nutrition-engine";
-import type { ParsedKitchenMenuSheet, ParsedSheetIngredient } from "@/lib/drive-menu-parser";
+import {
+  computeSubGroupGramsKecil,
+  type AllocationTag,
+  type ParsedKitchenMenuSheet,
+  type ParsedSheetIngredient,
+} from "@/lib/drive-menu-parser";
+import { compressImageFileToDataUrl } from "@/lib/image-utils";
 
 interface DriveFolder {
   id: string;
@@ -74,11 +84,14 @@ interface TargetGroupOpt extends TargetGroupRef {
 interface FoodOpt extends FoodNutrientSource {
   code: string;
   category: string;
+  sourceYear?: number | null;
 }
 
 interface EditableRow extends ParsedSheetIngredient {
   uid: string;
   included: boolean;
+  gramsKecilBase: number;
+  gramsBalita: number;
 }
 
 function getYesterdayLocalIso(): string {
@@ -109,12 +122,19 @@ export default function DriveSyncPage() {
   const [kitchenId, setKitchenId] = useState("");
   const [logDate, setLogDate] = useState("2026-12-09");
   const [menuTitle, setMenuTitle] = useState("");
+  const [menuDescription, setMenuDescription] = useState("");
+  const [specialNotes, setSpecialNotes] = useState("");
+  const [photoUrl, setPhotoUrl] = useState<string | null>(null);
+  const [photoUploading, setPhotoUploading] = useState(false);
+  const [includeOptionalSeasonings, setIncludeOptionalSeasonings] = useState(false);
   const [targetBesarId, setTargetBesarId] = useState("");
   const [targetKecilId, setTargetKecilId] = useState("");
   const [saveBesar, setSaveBesar] = useState(true);
   const [saveKecil, setSaveKecil] = useState(true);
+  const [saveBalita, setSaveBalita] = useState(false);
   const [portionsBesar, setPortionsBesar] = useState(0);
   const [portionsKecil, setPortionsKecil] = useState(0);
+  const [portionsBalita, setPortionsBalita] = useState(0);
   const [agNotes, setAgNotes] = useState("");
 
   const [loadingFolders, setLoadingFolders] = useState(true);
@@ -284,15 +304,29 @@ export default function DriveSyncPage() {
           setParsed(p);
           setLogDate(p.inferredDate);
           setMenuTitle(p.menuTitleSummary);
+          setMenuDescription("");
+          setPhotoUrl(null);
           setPortionsBesar(p.porsiBesar.totalPorsi || 1000);
           setPortionsKecil(p.porsiKecil.totalPorsi || 500);
+          setPortionsBalita(p.porsiKecil.b3 || 0);
           setSaveBesar((p.porsiBesar.totalPorsi || 0) > 0);
           setSaveKecil((p.porsiKecil.totalPorsi || 0) > 0);
+          setSaveBalita(false);
+
+          const allergyRows = p.ingredients.filter((ing) => ing.allocationTag === "KHUSUS_ALERGI");
+          setSpecialNotes(
+            allergyRows.length > 0
+              ? `Substitusi Khusus Alergi: ${allergyRows.map((a) => a.bahanRaw).join(", ")}`
+              : ""
+          );
+
           setRows(
             p.ingredients.map((ing, idx) => ({
               ...ing,
               uid: `${ing.rowNumber}-${idx}`,
               included: true,
+              gramsKecilBase: ing.gramsKecil,
+              gramsBalita: ing.gramsKecil,
             }))
           );
         }
@@ -310,9 +344,35 @@ export default function DriveSyncPage() {
   const tgBesar = useMemo(() => targetGroups.find((g) => g.id === targetBesarId) || null, [targetGroups, targetBesarId]);
   const tgKecil = useMemo(() => targetGroups.find((g) => g.id === targetKecilId) || null, [targetGroups, targetKecilId]);
 
+  const hasBalitaSplit = useMemo(
+    () => rows.some((r) => r.included && r.allocationTag === "KHUSUS_BALITA"),
+    [rows]
+  );
+
+  const optionalSeasoningCount = useMemo(
+    () => rows.filter((r) => r.included && r.isSeasoning && !r.isMandatorySeasoning).length,
+    [rows]
+  );
+
+  const allergyRows = useMemo(
+    () => rows.filter((r) => r.included && r.allocationTag === "KHUSUS_ALERGI"),
+    [rows]
+  );
+
+  const isRowSeasoningAllowed = (r: EditableRow) =>
+    !r.isSeasoning || r.isMandatorySeasoning || includeOptionalSeasonings;
+
   const calcBesar = useMemo(() => {
     const active = rows
-      .filter((r) => r.included && r.matchedFoodId && r.gramsBesar > 0 && foodMap.has(r.matchedFoodId))
+      .filter(
+        (r) =>
+          r.included &&
+          r.allocationTag === "REGULER" &&
+          isRowSeasoningAllowed(r) &&
+          r.matchedFoodId &&
+          r.gramsBesar > 0 &&
+          foodMap.has(r.matchedFoodId)
+      )
       .map((r) => ({
         food: foodMap.get(r.matchedFoodId!)!,
         inputMode: r.suggestedInputMode,
@@ -326,11 +386,20 @@ export default function DriveSyncPage() {
       recipeOilAbsorptionPct: 0,
       targetGroup: tgBesar,
     });
-  }, [rows, foodMap, tgBesar]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [rows, foodMap, tgBesar, includeOptionalSeasonings]);
 
   const calcKecil = useMemo(() => {
     const active = rows
-      .filter((r) => r.included && r.matchedFoodId && r.gramsKecil > 0 && foodMap.has(r.matchedFoodId))
+      .filter(
+        (r) =>
+          r.included &&
+          (r.allocationTag === "REGULER" || r.allocationTag === "KHUSUS_SD") &&
+          isRowSeasoningAllowed(r) &&
+          r.matchedFoodId &&
+          r.gramsKecil > 0 &&
+          foodMap.has(r.matchedFoodId)
+      )
       .map((r) => ({
         food: foodMap.get(r.matchedFoodId!)!,
         inputMode: r.suggestedInputMode,
@@ -344,20 +413,144 @@ export default function DriveSyncPage() {
       recipeOilAbsorptionPct: 0,
       targetGroup: tgKecil,
     });
-  }, [rows, foodMap, tgKecil]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [rows, foodMap, tgKecil, includeOptionalSeasonings]);
+
+  const calcBalita = useMemo(() => {
+    if (!hasBalitaSplit) return null;
+    const active = rows
+      .filter(
+        (r) =>
+          r.included &&
+          (r.allocationTag === "REGULER" || r.allocationTag === "KHUSUS_BALITA") &&
+          isRowSeasoningAllowed(r) &&
+          r.matchedFoodId &&
+          r.gramsBalita > 0 &&
+          foodMap.has(r.matchedFoodId)
+      )
+      .map((r) => ({
+        food: foodMap.get(r.matchedFoodId!)!,
+        inputMode: r.suggestedInputMode,
+        quantity: r.gramsBalita,
+        componentType: r.menuGroup,
+      }));
+    return calculateMenuNutrition({
+      ingredients: active,
+      yieldPortions: 1,
+      portionMultiplier: 1,
+      recipeOilAbsorptionPct: 0,
+      targetGroup: tgKecil,
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [rows, foodMap, tgKecil, includeOptionalSeasonings, hasBalitaSplit]);
 
   function updateRow(uid: string, patch: Partial<EditableRow>) {
     setRows((prev) => prev.map((r) => (r.uid === uid ? { ...r, ...patch } : r)));
   }
 
+  function handleAllocationTagChange(row: EditableRow, newTag: AllocationTag) {
+    const totalPK = parsed?.porsiKecil.totalPorsi || portionsKecil || 0;
+    const sdPortions = parsed?.porsiKecil.anakSekolah || 0;
+    const b3Portions = parsed?.porsiKecil.b3 || portionsBalita || 0;
+
+    let nextGramsKecil = row.gramsKecilBase;
+    let nextGramsBalita = row.gramsKecilBase;
+
+    if (newTag === "KHUSUS_SD" && sdPortions > 0) {
+      nextGramsKecil = computeSubGroupGramsKecil({
+        gramsKecilDefault: row.gramsKecilBase,
+        totalKecilSheet: row.totalKecilSheet,
+        satuanRaw: row.satuanRaw,
+        unitGramsUsed: row.unitGramsUsed,
+        subGroupPortions: sdPortions,
+        totalKecilPortions: totalPK,
+      });
+    } else if (newTag === "KHUSUS_BALITA" && b3Portions > 0) {
+      nextGramsBalita = computeSubGroupGramsKecil({
+        gramsKecilDefault: row.gramsKecilBase,
+        totalKecilSheet: row.totalKecilSheet,
+        satuanRaw: row.satuanRaw,
+        unitGramsUsed: row.unitGramsUsed,
+        subGroupPortions: b3Portions,
+        totalKecilPortions: totalPK,
+      });
+    }
+
+    setRows((prev) => {
+      const updated = prev.map((r) =>
+        r.uid === row.uid
+          ? {
+              ...r,
+              allocationTag: newTag,
+              gramsKecil: newTag === "KHUSUS_SD" ? nextGramsKecil : r.gramsKecilBase,
+              gramsBalita: newTag === "KHUSUS_BALITA" ? nextGramsBalita : r.gramsKecilBase,
+            }
+          : r
+      );
+
+      // Auto-enable Balita card & split portions when >=1 item is tagged KHUSUS_BALITA
+      const anyBalita = updated.some((x) => x.included && x.allocationTag === "KHUSUS_BALITA");
+      if (anyBalita) {
+        setSaveBalita(true);
+        if (b3Portions > 0) setPortionsBalita(b3Portions);
+        if (sdPortions > 0) setPortionsKecil(sdPortions);
+      } else {
+        setSaveBalita(false);
+        if (totalPK > 0) setPortionsKecil(totalPK);
+      }
+
+      // Auto-sync allergy notes
+      const alergiNames = updated
+        .filter((x) => x.included && x.allocationTag === "KHUSUS_ALERGI")
+        .map((x) => x.bahanRaw);
+      const balitaNames = updated
+        .filter((x) => x.included && x.allocationTag === "KHUSUS_BALITA")
+        .map((x) => x.bahanRaw);
+      const noteParts: string[] = [];
+      if (alergiNames.length > 0) {
+        noteParts.push(`Substitusi Khusus Alergi: ${alergiNames.join(", ")}`);
+      }
+      if (balitaNames.length > 0) {
+        noteParts.push(`Menu Khusus Balita/B3: ${balitaNames.join(", ")}`);
+      }
+      if (noteParts.length > 0) {
+        setSpecialNotes(noteParts.join(" | "));
+      }
+
+      return updated;
+    });
+  }
+
+  async function handlePhotoUpload(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setPhotoUploading(true);
+    setErrorMsg("");
+    try {
+      const compressed = await compressImageFileToDataUrl(file, 900, 0.72);
+      setPhotoUrl(compressed);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "Gagal memproses foto menu");
+    } finally {
+      setPhotoUploading(false);
+      e.target.value = "";
+    }
+  }
+
   async function handleConfirmAg() {
-    const validItems = rows.filter((r) => r.included && r.matchedFoodId);
+    const validItems = rows.filter(
+      (r) =>
+        r.included &&
+        r.matchedFoodId &&
+        r.allocationTag !== "KHUSUS_ALERGI" &&
+        isRowSeasoningAllowed(r)
+    );
     if (!kitchenId || validItems.length === 0) {
-      setErrorMsg("Pastikan dapur dipilih dan minimal 1 bahan sudah dipetakan ke database TKPI/DKBM.");
+      setErrorMsg("Pastikan dapur dipilih dan minimal 1 bahan aktif sudah dipetakan ke database TKPI/DKBM.");
       return;
     }
-    if (!saveBesar && !saveKecil) {
-      setErrorMsg("Centang minimal salah satu Porsi Besar atau Porsi Kecil untuk disimpan.");
+    if (!saveBesar && !saveKecil && !saveBalita) {
+      setErrorMsg("Centang minimal salah satu varian porsi (PB / PK / Balita) untuk disimpan.");
       return;
     }
 
@@ -372,20 +565,32 @@ export default function DriveSyncPage() {
           kitchenId,
           logDate,
           menuTitle,
+          menuDescription: menuDescription.trim() || null,
+          specialNotes: specialNotes.trim() || null,
+          photoUrl,
           spreadsheetName: activeSpreadsheet?.name || "",
           sheetName: selectedTab,
           saveBesar,
           saveKecil,
+          saveBalita: hasBalitaSplit && saveBalita,
           targetGroupBesarId: targetBesarId,
           targetGroupKecilId: targetKecilId,
           portionsBesar: Math.max(1, portionsBesar),
           portionsKecil: Math.max(1, portionsKecil),
-          agNotes,
+          portionsBalita: hasBalitaSplit ? Math.max(1, portionsBalita || parsed?.porsiKecil.b3 || 1) : 0,
+          agNotes: [
+            agNotes.trim(),
+            includeOptionalSeasonings ? "Bumbu pelengkap dihitung ke nilai gizi." : "Bumbu pelengkap tidak dihitung (minyak & tepung tetap dihitung).",
+          ]
+            .filter(Boolean)
+            .join(" "),
           items: validItems.map((r) => ({
             foodItemId: r.matchedFoodId!,
             inputMode: r.suggestedInputMode,
             gramsBesar: r.gramsBesar,
             gramsKecil: r.gramsKecil,
+            gramsBalita: r.gramsBalita,
+            allocationTag: r.allocationTag,
             menuGroup: r.menuGroup,
             bahanRaw: r.bahanRaw,
             notes: r.agNote,
@@ -907,11 +1112,11 @@ export default function DriveSyncPage() {
         </div>
       )}
 
-      {/* Dual-Portion Nutrition Preview + AG Review Table */}
+      {/* Dual/Triple-Portion Nutrition Preview + AG Review Table */}
       {!loadingParse && parsed && (
         <div className="space-y-6">
-          {/* Dual Portion Summary Cards: Porsi Besar vs Porsi Kecil */}
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+          {/* Portion Summary Cards: PB, PK (or PK SD), and optional 3rd card PK Khusus Balita/B3 */}
+          <div className={`grid grid-cols-1 ${hasBalitaSplit ? "xl:grid-cols-3" : "lg:grid-cols-2"} gap-5`}>
             {/* Porsi Besar */}
             <div className="bg-white rounded-2xl border border-[#dfe5de] p-5 space-y-3.5">
               <div className="flex flex-wrap items-center justify-between gap-2">
@@ -953,34 +1158,41 @@ export default function DriveSyncPage() {
                 </div>
               </div>
 
-              <div className="rounded-xl bg-[#0f291e] text-white p-4 grid grid-cols-2 sm:grid-cols-4 gap-3 font-num">
-                <div>
-                  <div className="text-[10px] font-sans text-emerald-200/80">Energi</div>
-                  <div className="text-lg font-extrabold">{calcBesar.perPortion.energi}</div>
-                  <div className="text-[10px] text-emerald-300">
-                    {calcBesar.akgComparison?.dailyPercentages.energi ?? 0}% AKG harian
+              <div className="rounded-xl bg-[#0f291e] text-white p-4 space-y-3 font-num">
+                <div className="grid grid-cols-3 sm:grid-cols-5 gap-2">
+                  <div>
+                    <div className="text-[10px] font-sans text-emerald-200/80">Energi</div>
+                    <div className="text-base font-extrabold">{calcBesar.perPortion.energi}</div>
+                    <div className="text-[10px] text-emerald-300">kkal</div>
+                  </div>
+                  <div>
+                    <div className="text-[10px] font-sans text-emerald-200/80">Protein</div>
+                    <div className="text-base font-extrabold">{calcBesar.perPortion.protein}g</div>
+                    <div className="text-[10px] text-emerald-300">
+                      Min {calcBesar.akgComparison?.minTargets.protein ?? 0}g
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-[10px] font-sans text-emerald-200/80">Lemak</div>
+                    <div className="text-base font-bold">{calcBesar.perPortion.lemak}g</div>
+                    <div className="text-[10px] text-emerald-200/70">per porsi</div>
+                  </div>
+                  <div>
+                    <div className="text-[10px] font-sans text-emerald-200/80">Karbo</div>
+                    <div className="text-base font-bold">{calcBesar.perPortion.karbohidrat}g</div>
+                    <div className="text-[10px] text-emerald-200/70">per porsi</div>
+                  </div>
+                  <div>
+                    <div className="text-[10px] font-sans text-emerald-200/80">Serat</div>
+                    <div className="text-base font-bold">{calcBesar.perPortion.serat}g</div>
+                    <div className="text-[10px] text-emerald-200/70">per porsi</div>
                   </div>
                 </div>
-                <div>
-                  <div className="text-[10px] font-sans text-emerald-200/80">Protein</div>
-                  <div className="text-lg font-extrabold">{calcBesar.perPortion.protein}g</div>
-                  <div className="text-[10px] text-emerald-300">
-                    Min BGN {calcBesar.akgComparison?.minTargets.protein ?? 0}g
-                  </div>
-                </div>
-                <div>
-                  <div className="text-[10px] font-sans text-emerald-200/80">Lemak / KH</div>
-                  <div className="text-sm font-bold mt-1">
-                    {calcBesar.perPortion.lemak}g / {calcBesar.perPortion.karbohidrat}g
-                  </div>
-                  <div className="text-[10px] text-emerald-200/70">Serat {calcBesar.perPortion.serat}g</div>
-                </div>
-                <div>
-                  <div className="text-[10px] font-sans text-emerald-200/80">Fe / Kalsium</div>
-                  <div className="text-sm font-bold mt-1">
-                    {calcBesar.perPortion.besi} / {calcBesar.perPortion.kalsium}
-                  </div>
-                  <div className="text-[10px] text-emerald-200/70">mg per porsi</div>
+                <div className="border-t border-white/15 pt-2.5 grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11px] text-emerald-100/90">
+                  <div>Ca: <strong>{calcBesar.perPortion.kalsium}</strong> mg</div>
+                  <div>Fe: <strong>{calcBesar.perPortion.besi}</strong> mg • Zn: <strong>{calcBesar.perPortion.zinc}</strong></div>
+                  <div>Vit A: <strong>{calcBesar.perPortion.vitA}</strong> • C: <strong>{calcBesar.perPortion.vitC}</strong></div>
+                  <div>Vit B1/B2/B3: <strong>{calcBesar.perPortion.vitB1 ?? 0}/{calcBesar.perPortion.vitB2 ?? 0}/{calcBesar.perPortion.vitB3 ?? 0}</strong></div>
                 </div>
               </div>
 
@@ -991,7 +1203,7 @@ export default function DriveSyncPage() {
                     {calcBesar.akgComparison.minTargets.energi}–{calcBesar.akgComparison.maxTargets.energi} kkal
                   </span>
                   <span>
-                    Protein ≥ {calcBesar.akgComparison.minTargets.protein}g • Lemak {calcBesar.akgComparison.minTargets.lemak}–{calcBesar.akgComparison.maxTargets.lemak}g
+                    ({calcBesar.akgComparison.dailyPercentages.energi}% AKG harian)
                   </span>
                 </div>
               )}
@@ -1007,7 +1219,7 @@ export default function DriveSyncPage() {
               </div>
             </div>
 
-            {/* Porsi Kecil */}
+            {/* Porsi Kecil (Reguler / SD) */}
             <div className="bg-white rounded-2xl border border-[#dfe5de] p-5 space-y-3.5">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <label className="inline-flex items-center gap-2 text-sm font-extrabold text-[#14211b] cursor-pointer">
@@ -1017,7 +1229,7 @@ export default function DriveSyncPage() {
                     onChange={(e) => setSaveKecil(e.target.checked)}
                     className="h-4 w-4 accent-emerald-800"
                   />
-                  Porsi Kecil (PK)
+                  {hasBalitaSplit ? "Porsi Kecil — Anak Sekolah (SD)" : "Porsi Kecil (PK)"}
                 </label>
                 {calcKecil.akgComparison && (
                   <ComplianceBadge status={calcKecil.akgComparison.complianceStatus} />
@@ -1038,7 +1250,9 @@ export default function DriveSyncPage() {
                   </select>
                 </div>
                 <div>
-                  <label className="block text-[11px] font-semibold text-[#52635b] mb-1">Total Porsi (dari Sheet)</label>
+                  <label className="block text-[11px] font-semibold text-[#52635b] mb-1">
+                    {hasBalitaSplit ? "Porsi Anak Sekolah (SD)" : "Total Porsi (dari Sheet)"}
+                  </label>
                   <input
                     type="number"
                     value={portionsKecil}
@@ -1048,34 +1262,41 @@ export default function DriveSyncPage() {
                 </div>
               </div>
 
-              <div className="rounded-xl bg-[#163a2b] text-white p-4 grid grid-cols-2 sm:grid-cols-4 gap-3 font-num">
-                <div>
-                  <div className="text-[10px] font-sans text-emerald-200/80">Energi</div>
-                  <div className="text-lg font-extrabold">{calcKecil.perPortion.energi}</div>
-                  <div className="text-[10px] text-emerald-300">
-                    {calcKecil.akgComparison?.dailyPercentages.energi ?? 0}% AKG harian
+              <div className="rounded-xl bg-[#163a2b] text-white p-4 space-y-3 font-num">
+                <div className="grid grid-cols-3 sm:grid-cols-5 gap-2">
+                  <div>
+                    <div className="text-[10px] font-sans text-emerald-200/80">Energi</div>
+                    <div className="text-base font-extrabold">{calcKecil.perPortion.energi}</div>
+                    <div className="text-[10px] text-emerald-300">kkal</div>
+                  </div>
+                  <div>
+                    <div className="text-[10px] font-sans text-emerald-200/80">Protein</div>
+                    <div className="text-base font-extrabold">{calcKecil.perPortion.protein}g</div>
+                    <div className="text-[10px] text-emerald-300">
+                      Min {calcKecil.akgComparison?.minTargets.protein ?? 0}g
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-[10px] font-sans text-emerald-200/80">Lemak</div>
+                    <div className="text-base font-bold">{calcKecil.perPortion.lemak}g</div>
+                    <div className="text-[10px] text-emerald-200/70">per porsi</div>
+                  </div>
+                  <div>
+                    <div className="text-[10px] font-sans text-emerald-200/80">Karbo</div>
+                    <div className="text-base font-bold">{calcKecil.perPortion.karbohidrat}g</div>
+                    <div className="text-[10px] text-emerald-200/70">per porsi</div>
+                  </div>
+                  <div>
+                    <div className="text-[10px] font-sans text-emerald-200/80">Serat</div>
+                    <div className="text-base font-bold">{calcKecil.perPortion.serat}g</div>
+                    <div className="text-[10px] text-emerald-200/70">per porsi</div>
                   </div>
                 </div>
-                <div>
-                  <div className="text-[10px] font-sans text-emerald-200/80">Protein</div>
-                  <div className="text-lg font-extrabold">{calcKecil.perPortion.protein}g</div>
-                  <div className="text-[10px] text-emerald-300">
-                    Min BGN {calcKecil.akgComparison?.minTargets.protein ?? 0}g
-                  </div>
-                </div>
-                <div>
-                  <div className="text-[10px] font-sans text-emerald-200/80">Lemak / KH</div>
-                  <div className="text-sm font-bold mt-1">
-                    {calcKecil.perPortion.lemak}g / {calcKecil.perPortion.karbohidrat}g
-                  </div>
-                  <div className="text-[10px] text-emerald-200/70">Serat {calcKecil.perPortion.serat}g</div>
-                </div>
-                <div>
-                  <div className="text-[10px] font-sans text-emerald-200/80">Fe / Kalsium</div>
-                  <div className="text-sm font-bold mt-1">
-                    {calcKecil.perPortion.besi} / {calcKecil.perPortion.kalsium}
-                  </div>
-                  <div className="text-[10px] text-emerald-200/70">mg per porsi</div>
+                <div className="border-t border-white/15 pt-2.5 grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11px] text-emerald-100/90">
+                  <div>Ca: <strong>{calcKecil.perPortion.kalsium}</strong> mg</div>
+                  <div>Fe: <strong>{calcKecil.perPortion.besi}</strong> mg • Zn: <strong>{calcKecil.perPortion.zinc}</strong></div>
+                  <div>Vit A: <strong>{calcKecil.perPortion.vitA}</strong> • C: <strong>{calcKecil.perPortion.vitC}</strong></div>
+                  <div>Vit B1/B2/B3: <strong>{calcKecil.perPortion.vitB1 ?? 0}/{calcKecil.perPortion.vitB2 ?? 0}/{calcKecil.perPortion.vitB3 ?? 0}</strong></div>
                 </div>
               </div>
 
@@ -1086,7 +1307,7 @@ export default function DriveSyncPage() {
                     {calcKecil.akgComparison.minTargets.energi}–{calcKecil.akgComparison.maxTargets.energi} kkal
                   </span>
                   <span>
-                    Protein ≥ {calcKecil.akgComparison.minTargets.protein}g • Lemak {calcKecil.akgComparison.minTargets.lemak}–{calcKecil.akgComparison.maxTargets.lemak}g
+                    ({calcKecil.akgComparison.dailyPercentages.energi}% AKG harian)
                   </span>
                 </div>
               )}
@@ -1101,24 +1322,137 @@ export default function DriveSyncPage() {
                 </span>
               </div>
             </div>
+
+            {/* 3rd Card: Porsi Kecil Khusus Balita / B3 (auto-appears when >=1 row tagged KHUSUS_BALITA) */}
+            {hasBalitaSplit && calcBalita && (
+              <div className="bg-white rounded-2xl border-2 border-sky-300 p-5 space-y-3.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <label className="inline-flex items-center gap-2 text-sm font-extrabold text-sky-950 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={saveBalita}
+                      onChange={(e) => setSaveBalita(e.target.checked)}
+                      className="h-4 w-4 accent-sky-700"
+                    />
+                    <Baby className="h-4 w-4 text-sky-700" />
+                    Porsi Kecil — Khusus Balita / B3
+                  </label>
+                  {calcBalita.akgComparison && (
+                    <ComplianceBadge status={calcBalita.akgComparison.complianceStatus} />
+                  )}
+                </div>
+
+                <div className="grid grid-cols-2 gap-2.5 text-xs">
+                  <div>
+                    <label className="block text-[11px] font-semibold text-[#52635b] mb-1">Kelompok</label>
+                    <div className="rounded-lg border border-sky-200 bg-sky-50 px-2.5 py-1.5 text-xs font-bold text-sky-900">
+                      Menu Terpisah Balita / B3
+                    </div>
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-semibold text-[#52635b] mb-1">Jumlah Porsi Balita/B3</label>
+                    <input
+                      type="number"
+                      min={1}
+                      value={portionsBalita}
+                      onChange={(e) => setPortionsBalita(Number(e.target.value) || 0)}
+                      className="w-full rounded-lg border border-sky-300 bg-[#f9faf8] px-2.5 py-1.5 text-xs font-num font-bold"
+                    />
+                  </div>
+                </div>
+
+                <div className="rounded-xl bg-[#0c3547] text-white p-4 space-y-3 font-num">
+                  <div className="grid grid-cols-3 sm:grid-cols-5 gap-2">
+                    <div>
+                      <div className="text-[10px] font-sans text-sky-200/80">Energi</div>
+                      <div className="text-base font-extrabold">{calcBalita.perPortion.energi}</div>
+                      <div className="text-[10px] text-sky-300">kkal</div>
+                    </div>
+                    <div>
+                      <div className="text-[10px] font-sans text-sky-200/80">Protein</div>
+                      <div className="text-base font-extrabold">{calcBalita.perPortion.protein}g</div>
+                      <div className="text-[10px] text-sky-300">per porsi</div>
+                    </div>
+                    <div>
+                      <div className="text-[10px] font-sans text-sky-200/80">Lemak</div>
+                      <div className="text-base font-bold">{calcBalita.perPortion.lemak}g</div>
+                      <div className="text-[10px] text-sky-200/70">per porsi</div>
+                    </div>
+                    <div>
+                      <div className="text-[10px] font-sans text-sky-200/80">Karbo</div>
+                      <div className="text-base font-bold">{calcBalita.perPortion.karbohidrat}g</div>
+                      <div className="text-[10px] text-sky-200/70">per porsi</div>
+                    </div>
+                    <div>
+                      <div className="text-[10px] font-sans text-sky-200/80">Serat</div>
+                      <div className="text-base font-bold">{calcBalita.perPortion.serat}g</div>
+                      <div className="text-[10px] text-sky-200/70">per porsi</div>
+                    </div>
+                  </div>
+                  <div className="border-t border-white/15 pt-2.5 grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11px] text-sky-100/90">
+                    <div>Ca: <strong>{calcBalita.perPortion.kalsium}</strong> mg</div>
+                    <div>Fe: <strong>{calcBalita.perPortion.besi}</strong> mg • Zn: <strong>{calcBalita.perPortion.zinc}</strong></div>
+                    <div>Vit A: <strong>{calcBalita.perPortion.vitA}</strong> • C: <strong>{calcBalita.perPortion.vitC}</strong></div>
+                    <div>Vit B1/B2/B3: <strong>{calcBalita.perPortion.vitB1 ?? 0}/{calcBalita.perPortion.vitB2 ?? 0}/{calcBalita.perPortion.vitB3 ?? 0}</strong></div>
+                  </div>
+                </div>
+
+                <div className="text-[11px] text-sky-900 bg-sky-50 border border-sky-200 rounded-lg px-3 py-1.5">
+                  Gramasi bahan bertanda <strong>Khusus Balita / B3</strong> dihitung otomatis dari total sheet ÷ {portionsBalita || parsed.porsiKecil.b3} porsi B3, lalu disimpan terpisah sebagai <strong>[Porsi Kecil - Balita]</strong>.
+                </div>
+              </div>
+            )}
           </div>
 
           {/* AG Review & Ingredient Mapping Table */}
           <div className="bg-white rounded-2xl border border-[#dfe5de] overflow-hidden">
-            <div className="px-5 py-4 border-b border-[#dfe5de] flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <h2 className="text-sm font-bold text-[#14211b] flex items-center gap-2">
-                  <FileSpreadsheet className="h-4 w-4 text-emerald-700" />
-                  Tinjauan Bahan dari Tab &ldquo;{parsed.sheetName}&rdquo; ({rows.length} bahan terdeteksi)
-                </h2>
-                <p className="text-xs text-[#52635b] mt-0.5">
-                  Periksa padanan TKPI/DKBM, mode BDD, dan gramasi (PB &amp; PK). Setiap koreksi otomatis memperbarui hasil gizi di atas.
-                </p>
+            <div className="px-5 py-4 border-b border-[#dfe5de] space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h2 className="text-sm font-bold text-[#14211b] flex items-center gap-2">
+                    <FileSpreadsheet className="h-4 w-4 text-emerald-700" />
+                    Tinjauan Bahan dari Tab &ldquo;{parsed.sheetName}&rdquo; ({rows.length} bahan terdeteksi)
+                  </h2>
+                  <p className="text-xs text-[#52635b] mt-0.5">
+                    Periksa padanan TKPI 2017/2019, peruntukan (Reguler / Khusus SD / Khusus Balita / Khusus Alergi), mode BDD, dan gramasi.
+                  </p>
+                </div>
+                {unmatchedCount > 0 && (
+                  <span className="rounded-full bg-amber-50 border border-amber-200 px-3 py-1 text-xs font-semibold text-amber-800">
+                    {unmatchedCount} bahan perlu dipilih padanan TKPI-nya
+                  </span>
+                )}
               </div>
-              {unmatchedCount > 0 && (
-                <span className="rounded-full bg-amber-50 border border-amber-200 px-3 py-1 text-xs font-semibold text-amber-800">
-                  {unmatchedCount} bahan perlu dipilih padanan TKPI-nya
+
+              {/* Controls Bar: Seasoning Toggle + Allergy / Balita Info */}
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-[#f7f8f5] border border-[#e3eae3] px-3.5 py-2.5 text-xs">
+                <label className="inline-flex items-center gap-2 font-semibold text-[#14211b] cursor-pointer">
+                  <input
+                    id="checkbox-include-seasonings"
+                    type="checkbox"
+                    checked={includeOptionalSeasonings}
+                    onChange={(e) => setIncludeOptionalSeasonings(e.target.checked)}
+                    className="h-4 w-4 accent-emerald-800"
+                  />
+                  <span>
+                    Hitung Bumbu Pelengkap ke Nilai Gizi{" "}
+                    <span className="font-normal text-[#52635b]">
+                      ({optionalSeasoningCount} bumbu opsional: garam, bawang, kecap, saus, rempah)
+                    </span>
+                  </span>
+                </label>
+                <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-100 text-emerald-900 px-2.5 py-0.5 text-[11px] font-bold">
+                  Minyak &amp; Tepung Wajib Dihitung
                 </span>
+              </div>
+
+              {allergyRows.length > 0 && (
+                <div className="rounded-xl bg-amber-50 border border-amber-200 px-3.5 py-2 text-xs text-amber-900 flex items-center gap-2">
+                  <AlertTriangle className="h-4 w-4 shrink-0 text-amber-700" />
+                  <span>
+                    <strong>{allergyRows.length} bahan ditandai Khusus Alergi</strong> ({allergyRows.map((a) => a.bahanRaw).join(", ")}) — tidak dicampur ke gizi menu reguler dan otomatis dicatat di <strong>Catatan Khusus Handbook PDF</strong>.
+                  </span>
+                </div>
               )}
             </div>
 
@@ -1127,111 +1461,180 @@ export default function DriveSyncPage() {
                 <thead className="bg-[#f7f8f5] border-b border-[#dfe5de] text-left text-[11px] font-semibold text-[#52635b]">
                   <tr>
                     <th className="py-2.5 px-3">Menu &amp; Bahan di Sheet</th>
-                    <th className="py-2.5 px-2.5">Padanan TKPI / DKBM / ING</th>
+                    <th className="py-2.5 px-2">Peruntukan</th>
+                    <th className="py-2.5 px-2">Padanan TKPI / DKBM / ING</th>
                     <th className="py-2.5 px-2">Mode Berat</th>
                     <th className="py-2.5 px-2 text-right">Gram PB</th>
-                    <th className="py-2.5 px-2 text-right">Gram PK</th>
+                    <th className="py-2.5 px-2 text-right">{hasBalitaSplit ? "Gram SD (PK)" : "Gram PK"}</th>
+                    {hasBalitaSplit && <th className="py-2.5 px-2 text-right text-sky-900">Gram Balita</th>}
                     <th className="py-2.5 px-3 text-right">Hapus</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#eef1ec]">
-                  {rows.map((r) => (
-                    <tr key={r.uid} className={!r.matchedFoodId ? "bg-amber-50/40" : "hover:bg-[#f9faf8]"}>
-                      <td className="py-2.5 px-3">
-                        <div className="font-bold text-[#14211b]">{r.bahanRaw}</div>
-                        <div className="text-[11px] text-[#52635b]">
-                          {r.menuGroup} • Sheet: <span className="font-num">{r.besarPrediksi} / {r.kecilPrediksi} {r.satuanRaw}</span>
-                        </div>
-                        {r.agNote && (
-                          <div className="mt-0.5 text-[10px] text-amber-800 flex items-center gap-1">
-                            <Info className="h-3 w-3 shrink-0" /> {r.agNote}
+                  {rows.map((r) => {
+                    const excludedSeasoning = r.isSeasoning && !r.isMandatorySeasoning && !includeOptionalSeasonings;
+                    const isAlergi = r.allocationTag === "KHUSUS_ALERGI";
+                    const dimmed = excludedSeasoning || isAlergi;
+                    return (
+                      <tr
+                        key={r.uid}
+                        className={
+                          isAlergi
+                            ? "bg-amber-50/50"
+                            : r.allocationTag === "KHUSUS_BALITA"
+                            ? "bg-sky-50/50"
+                            : excludedSeasoning
+                            ? "bg-slate-50/80 opacity-65"
+                            : !r.matchedFoodId
+                            ? "bg-amber-50/40"
+                            : "hover:bg-[#f9faf8]"
+                        }
+                      >
+                        <td className="py-2.5 px-3">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="font-bold text-[#14211b]">{r.bahanRaw}</span>
+                            {r.isMandatorySeasoning && (
+                              <span className="rounded bg-emerald-100 text-emerald-900 px-1.5 py-0.5 text-[9px] font-bold uppercase">
+                                Wajib Dihitung
+                              </span>
+                            )}
+                            {r.isSeasoning && !r.isMandatorySeasoning && (
+                              <span className="rounded bg-slate-200 text-slate-700 px-1.5 py-0.5 text-[9px] font-bold uppercase">
+                                {includeOptionalSeasonings ? "Bumbu (Dihitung)" : "Bumbu (Diabaikan)"}
+                              </span>
+                            )}
                           </div>
+                          <div className="text-[11px] text-[#52635b]">
+                            {r.menuGroup} • Sheet: <span className="font-num">{r.besarPrediksi} / {r.kecilPrediksi} {r.satuanRaw}</span>
+                          </div>
+                          {r.agNote && (
+                            <div className="mt-0.5 text-[10px] text-amber-800 flex items-center gap-1">
+                              <Info className="h-3 w-3 shrink-0" /> {r.agNote}
+                            </div>
+                          )}
+                        </td>
+                        <td className="py-2.5 px-2">
+                          <select
+                            value={r.allocationTag}
+                            onChange={(e) => handleAllocationTagChange(r, e.target.value as AllocationTag)}
+                            className={`rounded-lg border px-2 py-1.5 text-[11px] font-semibold ${
+                              r.allocationTag === "KHUSUS_BALITA"
+                                ? "border-sky-400 bg-sky-50 text-sky-900"
+                                : r.allocationTag === "KHUSUS_SD"
+                                ? "border-emerald-400 bg-emerald-50 text-emerald-900"
+                                : r.allocationTag === "KHUSUS_ALERGI"
+                                ? "border-amber-400 bg-amber-100 text-amber-900"
+                                : "border-[#dfe5de] bg-white text-[#14211b]"
+                            }`}
+                          >
+                            <option value="REGULER">Reguler (Semua)</option>
+                            <option value="KHUSUS_SD">Khusus SD (PK)</option>
+                            <option value="KHUSUS_BALITA">Khusus Balita / B3</option>
+                            <option value="KHUSUS_ALERGI">Khusus Alergi</option>
+                          </select>
+                        </td>
+                        <td className="py-2.5 px-2 min-w-[210px]">
+                          <select
+                            disabled={dimmed}
+                            value={r.matchedFoodId || ""}
+                            onChange={(e) => {
+                              const f = foodMap.get(e.target.value);
+                              updateRow(r.uid, {
+                                matchedFoodId: e.target.value || null,
+                                matchedFoodName: f?.name || null,
+                                matchedFoodSource: f?.source || null,
+                                suggestedInputMode: f && f.bddPct < 100 ? "BERAT_KOTOR" : "BERAT_BERSIH",
+                              });
+                            }}
+                            className={`w-full rounded-lg border px-2 py-1.5 text-xs ${
+                              !r.matchedFoodId && !dimmed ? "border-amber-400 bg-white font-semibold" : "border-[#dfe5de] bg-[#f9faf8]"
+                            }`}
+                          >
+                            <option value="">-- Pilih bahan TKPI/DKBM --</option>
+                            {foods.map((f) => (
+                              <option key={f.id} value={f.id}>
+                                {f.name} ({f.source === "TKPI" && f.sourceYear ? `TKPI ${f.sourceYear}` : f.source}, BDD {f.bddPct}%)
+                              </option>
+                            ))}
+                          </select>
+                        </td>
+                        <td className="py-2.5 px-2">
+                          <select
+                            disabled={dimmed}
+                            value={r.suggestedInputMode}
+                            onChange={(e) =>
+                              updateRow(r.uid, { suggestedInputMode: e.target.value as WeightInputMode })
+                            }
+                            className="rounded-lg border border-[#dfe5de] bg-white px-2 py-1.5 text-xs"
+                          >
+                            <option value="BERAT_KOTOR">Kotor (+BDD)</option>
+                            <option value="BERAT_BERSIH">Bersih</option>
+                            <option value="BERAT_MATANG">Matang (Fk)</option>
+                          </select>
+                        </td>
+                        <td className="py-2.5 px-2 text-right">
+                          <input
+                            type="number"
+                            disabled={dimmed || r.allocationTag !== "REGULER"}
+                            min={0}
+                            step={0.5}
+                            value={r.gramsBesar}
+                            onChange={(e) => updateRow(r.uid, { gramsBesar: Number(e.target.value) || 0 })}
+                            className="w-18 rounded-lg border border-[#dfe5de] bg-white disabled:bg-slate-100 px-2 py-1 text-right font-num font-bold"
+                          />
+                        </td>
+                        <td className="py-2.5 px-2 text-right">
+                          <input
+                            type="number"
+                            disabled={dimmed || r.allocationTag === "KHUSUS_BALITA"}
+                            min={0}
+                            step={0.5}
+                            value={r.gramsKecil}
+                            onChange={(e) => updateRow(r.uid, { gramsKecil: Number(e.target.value) || 0 })}
+                            className="w-18 rounded-lg border border-[#dfe5de] bg-white disabled:bg-slate-100 px-2 py-1 text-right font-num font-bold"
+                          />
+                        </td>
+                        {hasBalitaSplit && (
+                          <td className="py-2.5 px-2 text-right">
+                            <input
+                              type="number"
+                              disabled={dimmed || r.allocationTag === "KHUSUS_SD"}
+                              min={0}
+                              step={0.5}
+                              value={r.gramsBalita}
+                              onChange={(e) => updateRow(r.uid, { gramsBalita: Number(e.target.value) || 0 })}
+                              className="w-18 rounded-lg border border-sky-300 bg-white disabled:bg-slate-100 px-2 py-1 text-right font-num font-bold text-sky-950"
+                            />
+                          </td>
                         )}
-                      </td>
-                      <td className="py-2.5 px-2.5 min-w-[230px]">
-                        <select
-                          value={r.matchedFoodId || ""}
-                          onChange={(e) => {
-                            const f = foodMap.get(e.target.value);
-                            updateRow(r.uid, {
-                              matchedFoodId: e.target.value || null,
-                              matchedFoodName: f?.name || null,
-                              matchedFoodSource: f?.source || null,
-                              suggestedInputMode: f && f.bddPct < 100 ? "BERAT_KOTOR" : "BERAT_BERSIH",
-                            });
-                          }}
-                          className={`w-full rounded-lg border px-2 py-1.5 text-xs ${
-                            !r.matchedFoodId ? "border-amber-400 bg-white font-semibold" : "border-[#dfe5de] bg-[#f9faf8]"
-                          }`}
-                        >
-                          <option value="">-- Pilih bahan TKPI/DKBM --</option>
-                          {foods.map((f) => (
-                            <option key={f.id} value={f.id}>
-                              {f.name} ({f.source}, BDD {f.bddPct}%)
-                            </option>
-                          ))}
-                        </select>
-                      </td>
-                      <td className="py-2.5 px-2">
-                        <select
-                          value={r.suggestedInputMode}
-                          onChange={(e) =>
-                            updateRow(r.uid, { suggestedInputMode: e.target.value as WeightInputMode })
-                          }
-                          className="rounded-lg border border-[#dfe5de] bg-white px-2 py-1.5 text-xs"
-                        >
-                          <option value="BERAT_KOTOR">Kotor (+BDD)</option>
-                          <option value="BERAT_BERSIH">Bersih</option>
-                          <option value="BERAT_MATANG">Matang (Fk)</option>
-                        </select>
-                      </td>
-                      <td className="py-2.5 px-2 text-right">
-                        <input
-                          type="number"
-                          min={0}
-                          step={0.5}
-                          value={r.gramsBesar}
-                          onChange={(e) => updateRow(r.uid, { gramsBesar: Number(e.target.value) || 0 })}
-                          className="w-20 rounded-lg border border-[#dfe5de] bg-white px-2 py-1 text-right font-num font-bold"
-                        />
-                      </td>
-                      <td className="py-2.5 px-2 text-right">
-                        <input
-                          type="number"
-                          min={0}
-                          step={0.5}
-                          value={r.gramsKecil}
-                          onChange={(e) => updateRow(r.uid, { gramsKecil: Number(e.target.value) || 0 })}
-                          className="w-20 rounded-lg border border-[#dfe5de] bg-white px-2 py-1 text-right font-num font-bold"
-                        />
-                      </td>
-                      <td className="py-2.5 px-3 text-right">
-                        <button
-                          type="button"
-                          onClick={() => setRows((prev) => prev.filter((x) => x.uid !== r.uid))}
-                          className="p-1 text-rose-600 hover:bg-rose-50 rounded cursor-pointer"
-                          aria-label="Hapus baris"
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </button>
-                      </td>
-                    </tr>
-                  ))}
+                        <td className="py-2.5 px-3 text-right">
+                          <button
+                            type="button"
+                            onClick={() => setRows((prev) => prev.filter((x) => x.uid !== r.uid))}
+                            className="p-1 text-rose-600 hover:bg-rose-50 rounded cursor-pointer"
+                            aria-label="Hapus baris"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        </td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
 
             {parsed.skippedRows.length > 0 && (
               <div className="px-5 py-3 bg-[#f9faf8] border-t border-[#eef1ec] text-[11px] text-[#52635b]">
-                <strong>{parsed.skippedRows.length} baris dilewati otomatis</strong> (rempah mikro &lt;2g, kemasan/plastik, gramasi 0, atau bagian menu alergi).
+                <strong>{parsed.skippedRows.length} baris dilewati otomatis</strong> (kemasan/plastik/non-pangan atau gramasi 0).
               </div>
             )}
           </div>
 
-          {/* AG Confirmation Submit Card */}
+          {/* AG Confirmation Submit Card (with Photo Upload, Menu Description & Allergy Notes for Handbook PDF) */}
           <div className="bg-white rounded-2xl border-2 border-emerald-700/30 p-5 space-y-4">
             <div className="flex items-center gap-2 text-sm font-extrabold text-emerald-900">
-              <ShieldCheck className="h-5 w-5" /> Konfirmasi Ahli Gizi (AG) &amp; Simpan ke Laporan SPPG
+              <ShieldCheck className="h-5 w-5" /> Konfirmasi Ahli Gizi (AG), Foto Menu &amp; Simpan ke Handbook Laporan SPPG
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
@@ -1260,7 +1663,7 @@ export default function DriveSyncPage() {
                 />
               </div>
               <div>
-                <label className="block font-semibold text-[#52635b] mb-1">Ringkasan Menu</label>
+                <label className="block font-semibold text-[#52635b] mb-1">Judul / Ringkasan Menu</label>
                 <input
                   type="text"
                   value={menuTitle}
@@ -1270,7 +1673,74 @@ export default function DriveSyncPage() {
               </div>
             </div>
 
-            <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3">
+            {/* Photo Upload + Deskripsi Menu + Catatan Khusus Alergi/Balita */}
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 pt-1">
+              <div className="lg:col-span-4 space-y-2">
+                <label className="block text-xs font-semibold text-[#52635b]">
+                  Foto Menu Dapur (Disematkan di Handbook PDF)
+                </label>
+                {photoUrl ? (
+                  <div className="relative rounded-xl border border-[#dfe5de] overflow-hidden bg-[#f9faf8]">
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img src={photoUrl} alt="Preview Foto Menu" className="w-full h-36 object-cover" />
+                    <button
+                      type="button"
+                      onClick={() => setPhotoUrl(null)}
+                      className="absolute top-2 right-2 rounded-full bg-black/70 hover:bg-black text-white p-1 cursor-pointer"
+                      title="Hapus foto"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                ) : (
+                  <label className="flex flex-col items-center justify-center h-36 rounded-xl border-2 border-dashed border-[#cbd5cb] hover:border-emerald-700 bg-[#f9faf8] hover:bg-emerald-50/40 transition-colors cursor-pointer px-4 text-center">
+                    <Camera className="h-6 w-6 text-emerald-700 mb-1.5" />
+                    <span className="text-xs font-semibold text-[#14211b]">
+                      {photoUploading ? "Mengompres foto..." : "Unggah / Ambil Foto Menu"}
+                    </span>
+                    <span className="text-[10px] text-[#52635b] mt-0.5">
+                      JPG/PNG otomatis dikompres agar ringan di PDF
+                    </span>
+                    <input
+                      id="input-menu-photo"
+                      type="file"
+                      accept="image/*"
+                      onChange={handlePhotoUpload}
+                      className="hidden"
+                    />
+                  </label>
+                )}
+              </div>
+
+              <div className="lg:col-span-8 space-y-3 text-xs">
+                <div>
+                  <label className="block font-semibold text-[#52635b] mb-1">
+                    Deskripsi Menu (Tampil di Handbook Laporan PDF)
+                  </label>
+                  <textarea
+                    rows={2}
+                    value={menuDescription}
+                    onChange={(e) => setMenuDescription(e.target.value)}
+                    placeholder="Contoh: Paket menu bergizi seimbang terdiri dari nasi putih hangat, ayam giling kecap tanpa tulang, tumis buncis wortel, tempe bacem, dan buah jeruk segar."
+                    className="w-full rounded-xl border border-[#dfe5de] bg-[#f9faf8] px-3 py-2 text-xs"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-[#52635b] mb-1">
+                    Catatan Khusus (Substitusi Alergi / Menu Khusus Balita)
+                  </label>
+                  <input
+                    type="text"
+                    value={specialNotes}
+                    onChange={(e) => setSpecialNotes(e.target.value)}
+                    placeholder="Otomatis terisi saat bahan ditandai Khusus Alergi atau Khusus Balita..."
+                    className="w-full rounded-xl border border-amber-200 bg-amber-50/40 px-3 py-2 text-xs"
+                  />
+                </div>
+              </div>
+            </div>
+
+            <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3 pt-1">
               <input
                 type="text"
                 value={agNotes}
@@ -1281,7 +1751,7 @@ export default function DriveSyncPage() {
               <button
                 id="btn-confirm-ag-drive"
                 type="button"
-                disabled={confirming}
+                disabled={confirming || photoUploading}
                 onClick={handleConfirmAg}
                 className="inline-flex items-center justify-center gap-2 rounded-xl bg-[#0f5132] hover:bg-[#0b3d26] disabled:opacity-60 px-6 py-2.5 text-sm font-bold text-white transition-colors cursor-pointer shrink-0"
               >

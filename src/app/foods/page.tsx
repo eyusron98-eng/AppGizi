@@ -12,6 +12,7 @@ interface FoodRecord {
   name: string;
   category: string;
   source: string;
+  sourceYear: number | null;
   bddPct: number;
   rawToCookedFactor: number;
   energi: number;
@@ -24,6 +25,9 @@ interface FoodRecord {
   natrium: number;
   zinc: number;
   vitA: number;
+  vitB1: number;
+  vitB2: number;
+  vitB3: number;
   vitC: number;
   notes: string | null;
   urtConversions: { id: string; unitName: string; gramsPerUnit: number }[];
@@ -47,6 +51,7 @@ export default function FoodsDatabasePage() {
     name: "",
     category: "KEMASAN_ING",
     source: "CUSTOM_ING",
+    sourceYear: 2019,
     servingBasisGrams: 100,
     bddPct: 100,
     rawToCookedFactor: 1.0,
@@ -60,6 +65,9 @@ export default function FoodsDatabasePage() {
     natrium: 0,
     zinc: 0,
     vitA: 0,
+    vitB1: 0,
+    vitB2: 0,
+    vitB3: 0,
     vitC: 0,
     urtUnitName: "",
     urtGramsPerUnit: 0,
@@ -93,6 +101,7 @@ export default function FoodsDatabasePage() {
     try {
       const payload = {
         ...form,
+        sourceYear: form.source === "TKPI" ? form.sourceYear : null,
         urts:
           form.urtUnitName.trim() && form.urtGramsPerUnit > 0
             ? [{ unitName: form.urtUnitName.trim(), gramsPerUnit: form.urtGramsPerUnit }]
@@ -141,8 +150,8 @@ export default function FoodsDatabasePage() {
 
   return (
     <AppShell
-      title="Database Bahan Pangan (TKPI / DKBM / ING)"
-      subtitle="Master komposisi zat gizi per 100g BDD, faktor konversi mentah–matang (Fk), dan satuan URT Indonesia"
+      title="Database Bahan Pangan (TKPI 2017 & 2019 / DKBM / ING)"
+      subtitle="Master komposisi zat gizi lengkap (Makro, Serat, Mineral & Vitamin A/B1/B2/B3/C) per 100g BDD, faktor Fk, dan URT"
       actions={
         <>
           <button
@@ -186,7 +195,7 @@ export default function FoodsDatabasePage() {
             type="text"
             value={q}
             onChange={(e) => setQ(e.target.value)}
-            placeholder="Cari nama atau kode bahan (misal: Beras, Ikan Kembung, Tempe, Susu UHT)..."
+            placeholder="Cari nama atau kode bahan (misal: Ayam Tanpa Tulang, Tepung, Ikan Mujair, Susu UHT)..."
             className="w-full rounded-xl border border-[#dfe5de] bg-[#f9faf8] pl-10 pr-4 py-2 text-sm focus:border-emerald-700 focus:bg-white focus:outline-none"
           />
         </div>
@@ -218,8 +227,8 @@ export default function FoodsDatabasePage() {
       {/* Table */}
       <div className="bg-white rounded-2xl border border-[#dfe5de] overflow-hidden">
         <div className="overflow-x-auto">
-          <table className="w-full text-xs sm:text-sm">
-            <thead className="bg-[#f7f8f5] border-b border-[#dfe5de] text-left text-xs font-semibold text-[#52635b]">
+          <table className="w-full text-xs">
+            <thead className="bg-[#f7f8f5] border-b border-[#dfe5de] text-left text-[11px] font-semibold text-[#52635b]">
               <tr>
                 <th className="py-3 px-4">Bahan Pangan &amp; URT</th>
                 <th className="py-3 px-2">Sumber</th>
@@ -229,14 +238,14 @@ export default function FoodsDatabasePage() {
                 <th className="py-3 px-2 text-right">Lemak</th>
                 <th className="py-3 px-2 text-right">Karbo</th>
                 <th className="py-3 px-2 text-right">Serat</th>
-                <th className="py-3 px-2 text-right">Fe</th>
-                <th className="py-3 px-4 text-right">Kalsium</th>
+                <th className="py-3 px-2 text-right">Fe / Ca</th>
+                <th className="py-3 px-4 text-right">Vit A / B1-B2-B3 / C</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-[#eef1ec]">
               {foods.map((f) => (
                 <tr key={f.id} className="hover:bg-[#f9faf8]">
-                  <td className="py-3 px-4">
+                  <td className="py-2.5 px-4">
                     <div className="font-semibold text-[#14211b]">{f.name}</div>
                     <div className="text-[11px] text-[#52635b] flex flex-wrap items-center gap-1.5 mt-0.5">
                       <span className="font-num">{f.code}</span>
@@ -251,17 +260,26 @@ export default function FoodsDatabasePage() {
                       ))}
                     </div>
                   </td>
-                  <td className="py-3 px-2"><FoodSourceBadge source={f.source} /></td>
-                  <td className="py-3 px-2 text-right font-num text-xs">
+                  <td className="py-2.5 px-2">
+                    <FoodSourceBadge source={f.source} year={f.sourceYear} />
+                  </td>
+                  <td className="py-2.5 px-2 text-right font-num">
                     {f.bddPct}% / {f.rawToCookedFactor}
                   </td>
-                  <td className="py-3 px-2 text-right font-num font-bold text-[#14211b]">{f.energi}</td>
-                  <td className="py-3 px-2 text-right font-num">{f.protein}g</td>
-                  <td className="py-3 px-2 text-right font-num">{f.lemak}g</td>
-                  <td className="py-3 px-2 text-right font-num">{f.karbohidrat}g</td>
-                  <td className="py-3 px-2 text-right font-num">{f.serat}g</td>
-                  <td className="py-3 px-2 text-right font-num">{f.besi}mg</td>
-                  <td className="py-3 px-4 text-right font-num">{f.kalsium}mg</td>
+                  <td className="py-2.5 px-2 text-right font-num font-bold text-[#14211b]">{f.energi}</td>
+                  <td className="py-2.5 px-2 text-right font-num">{f.protein}g</td>
+                  <td className="py-2.5 px-2 text-right font-num">{f.lemak}g</td>
+                  <td className="py-2.5 px-2 text-right font-num">{f.karbohidrat}g</td>
+                  <td className="py-2.5 px-2 text-right font-num">{f.serat}g</td>
+                  <td className="py-2.5 px-2 text-right font-num whitespace-nowrap">
+                    {f.besi} / {f.kalsium}mg
+                  </td>
+                  <td className="py-2.5 px-4 text-right font-num whitespace-nowrap text-[11px]">
+                    <div>A:{f.vitA} • C:{f.vitC}</div>
+                    <div className="text-[10px] text-[#52635b]">
+                      B:{f.vitB1}/{f.vitB2}/{f.vitB3}
+                    </div>
+                  </td>
                 </tr>
               ))}
             </tbody>
@@ -314,17 +332,32 @@ export default function FoodsDatabasePage() {
                 </select>
               </div>
 
-              <div>
-                <label className="block text-xs font-semibold text-[#52635b] mb-1">Sumber Data</label>
-                <select
-                  value={form.source}
-                  onChange={(e) => setForm({ ...form, source: e.target.value })}
-                  className="w-full rounded-xl border border-[#dfe5de] px-3 py-2 text-sm"
-                >
-                  {Object.entries(FOOD_SOURCE_LABELS).map(([k, v]) => (
-                    <option key={k} value={k}>{v}</option>
-                  ))}
-                </select>
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label className="block text-xs font-semibold text-[#52635b] mb-1">Sumber Data</label>
+                  <select
+                    value={form.source}
+                    onChange={(e) => setForm({ ...form, source: e.target.value })}
+                    className="w-full rounded-xl border border-[#dfe5de] px-3 py-2 text-sm"
+                  >
+                    {Object.entries(FOOD_SOURCE_LABELS).map(([k, v]) => (
+                      <option key={k} value={k}>{v}</option>
+                    ))}
+                  </select>
+                </div>
+                {form.source === "TKPI" && (
+                  <div>
+                    <label className="block text-xs font-semibold text-[#52635b] mb-1">Tahun TKPI</label>
+                    <select
+                      value={form.sourceYear}
+                      onChange={(e) => setForm({ ...form, sourceYear: Number(e.target.value) })}
+                      className="w-full rounded-xl border border-[#dfe5de] px-3 py-2 text-sm font-num"
+                    >
+                      <option value={2019}>2019</option>
+                      <option value={2017}>2017</option>
+                    </select>
+                  </div>
+                )}
               </div>
 
               <div>
@@ -375,12 +408,18 @@ export default function FoodsDatabasePage() {
                 { key: "kalsium", label: "Kalsium (mg)" },
                 { key: "besi", label: "Zat Besi (mg)" },
                 { key: "natrium", label: "Natrium (mg)" },
+                { key: "vitA", label: "Vit A (mcg)" },
+                { key: "vitB1", label: "Vit B1 (mg)" },
+                { key: "vitB2", label: "Vit B2 (mg)" },
+                { key: "vitB3", label: "Vit B3 (mg)" },
+                { key: "vitC", label: "Vit C (mg)" },
+                { key: "zinc", label: "Zinc (mg)" },
               ].map((fld) => (
                 <div key={fld.key}>
                   <label className="block text-[11px] font-semibold text-[#52635b] mb-1">{fld.label}</label>
                   <input
                     type="number"
-                    step="0.1"
+                    step="0.01"
                     min={0}
                     value={form[fld.key as keyof typeof form] as number}
                     onChange={(e) => setForm({ ...form, [fld.key]: Number(e.target.value) || 0 })}

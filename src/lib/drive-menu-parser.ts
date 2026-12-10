@@ -15,6 +15,8 @@ export interface PortionBudgetSummary {
   kebutuhanAnggaran: number;
 }
 
+export type AllocationTag = "REGULER" | "KHUSUS_SD" | "KHUSUS_BALITA" | "KHUSUS_ALERGI";
+
 export interface ParsedSheetIngredient {
   rowNumber: number;
   menuGroup: string;
@@ -25,6 +27,8 @@ export interface ParsedSheetIngredient {
   besarSafety: number;
   kecilPrediksi: number;
   kecilSafety: number;
+  totalBesarSheet: number;
+  totalKecilSheet: number;
   hargaPorsiBesar: number;
   hargaPorsiKecil: number;
   // Auto-matched fields for Ahli Gizi confirmation
@@ -35,6 +39,10 @@ export interface ParsedSheetIngredient {
   suggestedInputMode: WeightInputMode;
   gramsBesar: number;
   gramsKecil: number;
+  unitGramsUsed: number;
+  isSeasoning: boolean;
+  isMandatorySeasoning: boolean;
+  allocationTag: AllocationTag;
   agNote: string | null;
 }
 
@@ -51,6 +59,7 @@ export interface ParsedKitchenMenuSheet {
 export interface FoodCandidate extends FoodNutrientSource {
   code: string;
   category: string;
+  sourceYear?: number | null;
   urtConversions?: { unitName: string; gramsPerUnit: number }[];
 }
 
@@ -59,25 +68,69 @@ const SKIP_KEYWORDS = [
   "tusuk", "sendok", "karet", "tisu", "gas", "sabun",
 ];
 
-const IGNORE_SPICE_NEGLIGIBLE = [
-  "daun salam", "daun jeruk", "serai", "lengkuas", "jahe", "kunyit", "daun pandan",
-  "daun kunyit", "lada", "merica", "ketumbar", "parsley", "seledri", "asam jawa",
-  "ajinomoto", "royco", "marinasi",
+// Bumbu berkalori utama (Minyak & Tepung, plus margarin/santan/mayones/gula) wajib dihitung seperti bahan utama
+const MANDATORY_SEASONING_KEYWORDS = [
+  "minyak", "tepung", "maizena", "terigu", "tapioka", "sajiku", "panir", "kanji",
+  "margarin", "blue band", "blueband", "santan", "mayones", "mayonaise",
 ];
 
-// Kamus alias bahan dapur -> kata kunci nama bahan di master TKPI/DKBM/ING AppGizi
+const OPTIONAL_SEASONING_KEYWORDS = [
+  "garam", "kaldu", "kecap", "saos", "saus", "bawang", "cabe", "cabai", "kemiri",
+  "lada", "merica", "ketumbar", "marinasi", "kunyit", "jahe", "lengkuas", "serai",
+  "daun salam", "daun jeruk", "daun pandan", "daun kunyit", "asam jawa", "parsley",
+  "ajinomoto", "royco", "masako", "gula", "penyedap", "bumbu",
+];
+
+export function classifySeasoning(kategori: string, bahanRaw: string): {
+  isSeasoning: boolean;
+  isMandatorySeasoning: boolean;
+} {
+  const kat = kategori.toLowerCase().trim();
+  const lower = bahanRaw.toLowerCase().trim();
+
+  if (MANDATORY_SEASONING_KEYWORDS.some((kw) => lower.includes(kw))) {
+    return { isSeasoning: false, isMandatorySeasoning: true };
+  }
+
+  if (
+    kat.includes("bumbu") ||
+    kat.includes("rempah") ||
+    OPTIONAL_SEASONING_KEYWORDS.some((kw) => lower.includes(kw))
+  ) {
+    return { isSeasoning: true, isMandatorySeasoning: false };
+  }
+
+  return { isSeasoning: false, isMandatorySeasoning: false };
+}
+
+// Kamus alias bahan dapur -> kata kunci nama bahan di master TKPI 2017/2019, DKBM, ING AppGizi
 const SYNONYM_MAP: { match: string[]; targetKeywords: string[]; defaultPcsGrams?: number; preferRawGross?: boolean }[] = [
-  { match: ["beras"], targetKeywords: ["beras putih giling"], preferRawGross: false },
   { match: ["beras merah"], targetKeywords: ["beras merah"] },
+  { match: ["beras"], targetKeywords: ["beras putih giling"], preferRawGross: false },
   { match: ["nasi"], targetKeywords: ["nasi putih"] },
-  { match: ["ayam fillet", "fillet dada", "dada ayam"], targetKeywords: ["dada ayam fillet"] },
+  // Poin #6: Ayam giling & fillet masuk ke Daging Ayam Ras, Tanpa Tulang (BDD 100%)
+  {
+    match: ["ayam giling", "daging ayam giling", "ayam fillet", "fillet ayam", "fillet dada", "dada ayam", "ayam tanpa tulang"],
+    targetKeywords: ["daging ayam ras, tanpa tulang", "dada ayam fillet"],
+    preferRawGross: false,
+  },
   { match: ["ayam potong", "ayam ras", "paha ayam", "daging ayam"], targetKeywords: ["daging ayam ras, bertulang"], preferRawGross: true },
   { match: ["hati ayam"], targetKeywords: ["hati ayam"] },
+  { match: ["sapi giling", "daging giling"], targetKeywords: ["daging sapi giling"] },
   { match: ["daging sapi", "sapi"], targetKeywords: ["daging sapi"] },
+  { match: ["kornet"], targetKeywords: ["kornet daging sapi"] },
+  { match: ["sosis"], targetKeywords: ["sosis daging"], defaultPcsGrams: 35 },
+  { match: ["nugget"], targetKeywords: ["nugget ayam"], defaultPcsGrams: 20 },
   { match: ["bakso"], targetKeywords: ["bakso"], defaultPcsGrams: 20 },
   { match: ["telur puyuh"], targetKeywords: ["telur puyuh"], defaultPcsGrams: 11, preferRawGross: true },
+  { match: ["telur bebek", "telur itik"], targetKeywords: ["telur bebek"], defaultPcsGrams: 65, preferRawGross: true },
   { match: ["telur"], targetKeywords: ["telur ayam ras"], defaultPcsGrams: 55, preferRawGross: true },
   { match: ["ikan nila", "nila"], targetKeywords: ["ikan nila"], preferRawGross: true },
+  { match: ["ikan mujair", "mujair"], targetKeywords: ["ikan mujair"], preferRawGross: true },
+  { match: ["ikan bandeng", "bandeng"], targetKeywords: ["ikan bandeng"], preferRawGross: true },
+  { match: ["ikan gabus", "gabus"], targetKeywords: ["ikan gabus"], preferRawGross: true },
+  { match: ["ikan cakalang", "cakalang"], targetKeywords: ["ikan cakalang"], preferRawGross: true },
+  { match: ["ikan dori", "dori", "patin fillet"], targetKeywords: ["ikan dori"] },
   { match: ["ikan kembung", "kembung"], targetKeywords: ["ikan kembung"], preferRawGross: true },
   { match: ["ikan patin", "patin"], targetKeywords: ["ikan patin"] },
   { match: ["ikan lele", "lele"], targetKeywords: ["ikan lele"], preferRawGross: true },
@@ -86,15 +139,22 @@ const SYNONYM_MAP: { match: string[]; targetKeywords: string[]; defaultPcsGrams?
   { match: ["udang"], targetKeywords: ["udang"], preferRawGross: true },
   { match: ["tahu"], targetKeywords: ["tahu putih"], defaultPcsGrams: 50 },
   { match: ["tempe"], targetKeywords: ["tempe kedelai"], defaultPcsGrams: 50 },
+  { match: ["oncom"], targetKeywords: ["oncom merah"], defaultPcsGrams: 40 },
   { match: ["edamame"], targetKeywords: ["edamame"] },
+  { match: ["kacang polong"], targetKeywords: ["kacang polong"], defaultPcsGrams: 25 },
+  { match: ["kacang kedelai"], targetKeywords: ["kacang kedelai"] },
   { match: ["kacang tanah"], targetKeywords: ["kacang tanah"] },
   { match: ["kacang hijau"], targetKeywords: ["kacang hijau"] },
   { match: ["kacang merah"], targetKeywords: ["kacang merah"] },
   { match: ["wortel"], targetKeywords: ["wortel"], preferRawGross: true },
   { match: ["timun", "mentimun"], targetKeywords: ["mentimun"], preferRawGross: true },
+  { match: ["selada"], targetKeywords: ["selada keriting"], preferRawGross: true },
+  { match: ["daun bawang"], targetKeywords: ["daun bawang"], preferRawGross: true },
+  { match: ["seledri"], targetKeywords: ["seledri"], preferRawGross: true },
   { match: ["bayam"], targetKeywords: ["bayam"], preferRawGross: true },
   { match: ["kangkung"], targetKeywords: ["kangkung"], preferRawGross: true },
   { match: ["buncis"], targetKeywords: ["buncis"], preferRawGross: true },
+  { match: ["kapri"], targetKeywords: ["kapri muda"], preferRawGross: true },
   { match: ["brokoli"], targetKeywords: ["brokoli"], preferRawGross: true },
   { match: ["bunga kol", "kembang kol"], targetKeywords: ["bunga kol"], preferRawGross: true },
   { match: ["sawi putih"], targetKeywords: ["sawi putih"], preferRawGross: true },
@@ -102,24 +162,38 @@ const SYNONYM_MAP: { match: string[]; targetKeywords: string[]; defaultPcsGrams?
   { match: ["sawi", "caisim"], targetKeywords: ["sawi hijau"], preferRawGross: true },
   { match: ["kol", "kubis"], targetKeywords: ["kubis"], preferRawGross: true },
   { match: ["kacang panjang"], targetKeywords: ["kacang panjang"], preferRawGross: true },
+  { match: ["labu kuning", "waluh"], targetKeywords: ["labu kuning"], preferRawGross: true },
   { match: ["labu siam"], targetKeywords: ["labu siam"], preferRawGross: true },
+  { match: ["terong"], targetKeywords: ["terong ungu"], preferRawGross: true },
+  { match: ["jamur tiram"], targetKeywords: ["jamur tiram"], preferRawGross: true },
+  { match: ["jamur kuping"], targetKeywords: ["jamur kuping"] },
   { match: ["oyong"], targetKeywords: ["oyong"], preferRawGross: true },
   { match: ["toge", "tauge"], targetKeywords: ["tauge"] },
   { match: ["tomat"], targetKeywords: ["tomat"] },
   { match: ["kelor"], targetKeywords: ["daun kelor"], preferRawGross: true },
   { match: ["jagung"], targetKeywords: ["jagung kuning"] },
   { match: ["kentang"], targetKeywords: ["kentang"], preferRawGross: true },
+  { match: ["talas"], targetKeywords: ["talas"], preferRawGross: true },
   { match: ["ubi ungu"], targetKeywords: ["ubi jalar ungu"], preferRawGross: true },
   { match: ["ubi"], targetKeywords: ["ubi jalar kuning"], preferRawGross: true },
   { match: ["singkong"], targetKeywords: ["singkong"], preferRawGross: true },
+  { match: ["tepung maizena", "maizena"], targetKeywords: ["tepung maizena"] },
+  { match: ["tepung tapioka", "tapioka", "kanji"], targetKeywords: ["tepung tapioka"] },
+  { match: ["tepung beras"], targetKeywords: ["tepung beras"] },
+  { match: ["tepung panir", "panir"], targetKeywords: ["tepung panir"] },
+  { match: ["tepung", "terigu", "sajiku"], targetKeywords: ["tepung terigu"] },
+  { match: ["kwetiau"], targetKeywords: ["kwetiau"] },
   { match: ["mie kuning"], targetKeywords: ["mie kuning"] },
   { match: ["soun", "sohun"], targetKeywords: ["mie soun"] },
   { match: ["bihun"], targetKeywords: ["bihun"] },
   { match: ["macaroni", "makaroni"], targetKeywords: ["makaroni"] },
-  { match: ["bakpau", "bakpao", "roti"], targetKeywords: ["roti tawar"], defaultPcsGrams: 45 },
+  { match: ["roti burger", "bakpau", "bakpao"], targetKeywords: ["roti burger"], defaultPcsGrams: 55 },
+  { match: ["roti"], targetKeywords: ["roti tawar", "roti burger"], defaultPcsGrams: 45 },
   { match: ["biskuit", "regal", "marie", "milna", "promina"], targetKeywords: ["biskuit marie"], defaultPcsGrams: 20 },
-  { match: ["kurma"], targetKeywords: ["pisang ambon"], defaultPcsGrams: 40 },
-  { match: ["kacang polong"], targetKeywords: ["kacang hijau"], defaultPcsGrams: 25 },
+  { match: ["kurma"], targetKeywords: ["kurma, kering"], defaultPcsGrams: 40 },
+  { match: ["alpukat"], targetKeywords: ["alpukat"], preferRawGross: true },
+  { match: ["stroberi", "strawberry"], targetKeywords: ["stroberi"], preferRawGross: true },
+  { match: ["sawo"], targetKeywords: ["sawo"], preferRawGross: true },
   { match: ["jeruk"], targetKeywords: ["jeruk manis"], defaultPcsGrams: 110, preferRawGross: true },
   { match: ["kelengkeng", "lengkeng"], targetKeywords: ["kelengkeng"], preferRawGross: true },
   { match: ["semangka"], targetKeywords: ["semangka"], preferRawGross: true },
@@ -133,17 +207,20 @@ const SYNONYM_MAP: { match: string[]; targetKeywords: string[]; defaultPcsGrams?
   { match: ["mangga"], targetKeywords: ["mangga harumanis"], preferRawGross: true },
   { match: ["salak"], targetKeywords: ["salak"], preferRawGross: true },
   { match: ["jambu"], targetKeywords: ["jambu biji"], preferRawGross: true },
+  { match: ["yoghurt", "yogurt"], targetKeywords: ["yoghurt"], defaultPcsGrams: 100 },
+  { match: ["susu bubuk"], targetKeywords: ["susu bubuk"] },
   { match: ["susu kacang hijau", "susu kedelai"], targetKeywords: ["susu kedelai"], defaultPcsGrams: 125 },
   { match: ["susu", "ultramilk", "ultramik", "indomilk", "frisian"], targetKeywords: ["susu uht full cream"], defaultPcsGrams: 125 },
   { match: ["keju"], targetKeywords: ["keju cheddar"], defaultPcsGrams: 16 },
+  { match: ["mayones", "mayonaise"], targetKeywords: ["mayones"], defaultPcsGrams: 12 },
   { match: ["minyak"], targetKeywords: ["minyak kelapa sawit"] },
   { match: ["margarin", "blue band", "blueband"], targetKeywords: ["margarin"] },
   { match: ["santan"], targetKeywords: ["santan kelapa"] },
   { match: ["kecap"], targetKeywords: ["kecap manis"] },
   { match: ["saos bbq", "saus bbq"], targetKeywords: ["saos bbq"] },
-  { match: ["saos tomat", "saus tomat"], targetKeywords: ["saos tomat"] },
+  { match: ["saos tomat", "saus tomat"], targetKeywords: ["saos tomat"], defaultPcsGrams: 9 },
   { match: ["saos tiram", "saus tiram"], targetKeywords: ["saos tiram"] },
-  { match: ["saos sambal", "saus sambal"], targetKeywords: ["saos sambal"] },
+  { match: ["saos sambal", "saus sambal"], targetKeywords: ["saos sambal"], defaultPcsGrams: 9 },
   { match: ["gula merah", "gula jawa"], targetKeywords: ["gula merah"] },
   { match: ["gula"], targetKeywords: ["gula pasir"] },
   { match: ["garam"], targetKeywords: ["garam dapur"] },
@@ -315,6 +392,7 @@ export function matchSheetIngredientToFood(
   suggestedInputMode: WeightInputMode;
   gramsBesar: number;
   gramsKecil: number;
+  unitGramsUsed: number;
   agNote: string | null;
 } {
   const lower = bahanName.toLowerCase().trim();
@@ -327,16 +405,17 @@ export function matchSheetIngredientToFood(
   // 1. Dictionary synonym match (most accurate for SPPG kitchen naming)
   for (const rule of SYNONYM_MAP) {
     if (rule.match.some((m) => lower.includes(m))) {
-      const candidate = foods.find((f) =>
-        rule.targetKeywords.some((tk) => f.name.toLowerCase().includes(tk))
-      );
-      if (candidate) {
-        matched = candidate;
-        confidence = "HIGH";
-        if (rule.defaultPcsGrams) defaultPcsGrams = rule.defaultPcsGrams;
-        if (rule.preferRawGross) preferRawGross = true;
-        break;
+      for (const tk of rule.targetKeywords) {
+        const candidate = foods.find((f) => f.name.toLowerCase().includes(tk));
+        if (candidate) {
+          matched = candidate;
+          confidence = "HIGH";
+          if (rule.defaultPcsGrams) defaultPcsGrams = rule.defaultPcsGrams;
+          if (rule.preferRawGross) preferRawGross = true;
+          break;
+        }
       }
+      if (matched) break;
     }
   }
 
@@ -358,15 +437,18 @@ export function matchSheetIngredientToFood(
   // Convert qty -> grams
   let gramsBesar = besarQty;
   let gramsKecil = kecilQty;
+  let unitGramsUsed = 1;
   let agNote: string | null = null;
 
-  if (unitLower === "pcs" || unitLower === "buah" || unitLower === "butir" || unitLower === "bks" || unitLower === "kotak") {
+  const isPieceUnit = ["pcs", "buah", "butir", "bks", "kotak", "ptg", "potong", "sachet", "slice"].includes(unitLower);
+  if (isPieceUnit) {
     // Check if food name mentions explicit ml/g e.g. "Susu Ultramilk 125" or "Biskuit 12 gr"
     const mlMatch = lower.match(/(\d{2,3})\s*(ml|gr|g)?\b/);
     const pcsGram =
       mlMatch && Number(mlMatch[1]) >= 10 && Number(mlMatch[1]) <= 250
         ? Number(mlMatch[1])
         : matched?.urtConversions?.[0]?.gramsPerUnit || defaultPcsGrams;
+    unitGramsUsed = pcsGram;
     gramsBesar = Math.round(besarQty * pcsGram * 10) / 10;
     gramsKecil = Math.round(kecilQty * pcsGram * 10) / 10;
     agNote = `Konversi otomatis dari ${unitLower} (1 ${unitLower} ≈ ${pcsGram} g) — mohon konfirmasi AG`;
@@ -375,7 +457,7 @@ export function matchSheetIngredientToFood(
     // sedangkan serapan aktual ke makanan gorengan menurut Kemenkes sekitar ~25% dari minyak pakai!
     gramsBesar = Math.round(besarQty * 0.25 * 10) / 10;
     gramsKecil = Math.round(kecilQty * 0.25 * 10) / 10;
-    agNote = `Estimasi serapan minyak 25% dari minyak masak di sheet (${besarQty}/${kecilQty} ${satuan || "ml"}) — AG dapat ubah sesuai metode masak`;
+    agNote = `Estimasi serapan minyak 25% dari minyak masak di sheet (${besarQty}/${kecilQty} ${satuan || "ml"}) — wajib dihitung`;
   }
 
   const suggestedInputMode: WeightInputMode =
@@ -387,8 +469,46 @@ export function matchSheetIngredientToFood(
     suggestedInputMode,
     gramsBesar,
     gramsKecil,
+    unitGramsUsed,
     agNote,
   };
+}
+
+/**
+ * Menghitung ulang gramasi per porsi untuk bahan yang ditandai Khusus SD atau Khusus Balita/B3
+ * (contoh: Mekarsari 11 Desember di mana total kebutuhan kecil dibagi ke seluruh 1.110 PK padahal
+ * roti hanya untuk 827 SD dan beras/tempe/sayur hanya untuk 278 Balita).
+ */
+export function computeSubGroupGramsKecil(params: {
+  gramsKecilDefault: number;
+  totalKecilSheet: number;
+  satuanRaw: string;
+  unitGramsUsed: number;
+  subGroupPortions: number;
+  totalKecilPortions: number;
+}): number {
+  const { gramsKecilDefault, totalKecilSheet, satuanRaw, unitGramsUsed, subGroupPortions, totalKecilPortions } = params;
+  if (subGroupPortions <= 0) return gramsKecilDefault;
+
+  const unitLower = satuanRaw.toLowerCase().trim();
+  const isPieceUnit = ["pcs", "buah", "butir", "bks", "kotak", "ptg", "potong", "sachet", "slice"].includes(unitLower);
+
+  if (totalKecilSheet > 0) {
+    if (isPieceUnit) {
+      // totalKecilSheet berada dalam satuan pcs/ptg
+      const pcsPerPortion = totalKecilSheet / subGroupPortions;
+      return Math.round(pcsPerPortion * unitGramsUsed * 10) / 10;
+    }
+    // totalKecilSheet berada dalam satuan Kg atau Liter -> kali 1000 gram
+    const gramsPerPortion = (totalKecilSheet * 1000) / subGroupPortions;
+    return Math.round(gramsPerPortion * 10) / 10;
+  }
+
+  if (totalKecilPortions > 0 && subGroupPortions < totalKecilPortions) {
+    return Math.round(gramsKecilDefault * (totalKecilPortions / subGroupPortions) * 10) / 10;
+  }
+
+  return gramsKecilDefault;
 }
 
 /**
@@ -483,7 +603,7 @@ export function parseKitchenMenuSheet(params: {
 
     if (menuCell.toUpperCase().includes("ALERGI")) {
       inAllergySection = true;
-      skippedRows.push({ rowNumber: i + 1, bahan: menuCell, reason: "Bagian menu khusus alergi (dipisah dari menu reguler)" });
+      skippedRows.push({ rowNumber: i + 1, bahan: menuCell, reason: "Bagian menu khusus alergi (ditandai Khusus Alergi)" });
       continue;
     }
 
@@ -496,16 +616,13 @@ export function parseKitchenMenuSheet(params: {
 
     if (!bahan) continue;
 
-    if (inAllergySection) {
-      skippedRows.push({ rowNumber: i + 1, bahan, reason: "Menu substitusi khusus alergi" });
-      continue;
-    }
-
     const besarPrediksi = parseNum(r[4]);
     const besarSafety = parseNum(r[5]);
     const kecilPrediksi = parseNum(r[6]);
     const kecilSafety = parseNum(r[7]);
     const satuan = (r[8] || "gram").trim();
+    const totalBesarSheet = parseNum(r[9]);
+    const totalKecilSheet = parseNum(r[10]);
     const hargaPorsiBesar = Math.round(parseNum(r[13]));
     const hargaPorsiKecil = Math.round(parseNum(r[14]));
 
@@ -520,12 +637,16 @@ export function parseKitchenMenuSheet(params: {
       continue;
     }
 
-    if (IGNORE_SPICE_NEGLIGIBLE.some((sp) => lowerBahan.includes(sp)) && besarPrediksi <= 2 && kecilPrediksi <= 2) {
-      skippedRows.push({ rowNumber: i + 1, bahan, reason: "Rempah/penyedap mikro (<2g, kalori negligible)" });
+    const { isSeasoning, isMandatorySeasoning } = classifySeasoning(kategori, bahan);
+    const m = matchSheetIngredientToFood(bahan, satuan, besarPrediksi, kecilPrediksi, foods);
+
+    // Rempah mikro tak terpetakan (<2g seperti daun salam/daun jeruk/serai) dilewati agar tabel tetap ringkas
+    if (!m.matched && isSeasoning && besarPrediksi <= 2 && kecilPrediksi <= 2) {
+      skippedRows.push({ rowNumber: i + 1, bahan, reason: "Rempah mikro tanpa kalori (<2g)" });
       continue;
     }
 
-    const m = matchSheetIngredientToFood(bahan, satuan, besarPrediksi, kecilPrediksi, foods);
+    const allocationTag: AllocationTag = inAllergySection ? "KHUSUS_ALERGI" : "REGULER";
 
     ingredients.push({
       rowNumber: i + 1,
@@ -537,6 +658,8 @@ export function parseKitchenMenuSheet(params: {
       besarSafety,
       kecilPrediksi,
       kecilSafety,
+      totalBesarSheet,
+      totalKecilSheet,
       hargaPorsiBesar,
       hargaPorsiKecil,
       matchedFoodId: m.matched?.id || null,
@@ -546,6 +669,10 @@ export function parseKitchenMenuSheet(params: {
       suggestedInputMode: m.suggestedInputMode,
       gramsBesar: m.gramsBesar,
       gramsKecil: m.gramsKecil,
+      unitGramsUsed: m.unitGramsUsed,
+      isSeasoning,
+      isMandatorySeasoning,
+      allocationTag,
       agNote: m.agNote,
     });
   }

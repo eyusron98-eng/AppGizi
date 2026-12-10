@@ -55,6 +55,20 @@ export async function GET(request: Request) {
   const avgPctProtein = avg(logs.map((l) => l.pctAkgProtein));
   const avgPctLemak = avg(logs.map((l) => l.pctAkgLemak));
   const avgPctKarbo = avg(logs.map((l) => l.pctAkgKarbo));
+  const avgEnergi = avg(logs.map((l) => l.snapEnergi));
+  const avgProtein = avg(logs.map((l) => l.snapProtein));
+  const avgLemak = avg(logs.map((l) => l.snapLemak));
+  const avgKarbo = avg(logs.map((l) => l.snapKarbo));
+  const avgSerat = avg(logs.map((l) => l.snapSerat));
+  const avgKalsium = avg(logs.map((l) => l.snapKalsium));
+  const avgBesi = avg(logs.map((l) => l.snapBesi));
+  const avgNatrium = avg(logs.map((l) => l.snapNatrium));
+  const avgZinc = avg(logs.map((l) => l.snapZinc));
+  const avgVitA = avg(logs.map((l) => l.snapVitA));
+  const avgVitB1 = avg(logs.map((l) => l.snapVitB1));
+  const avgVitB2 = avg(logs.map((l) => l.snapVitB2));
+  const avgVitB3 = avg(logs.map((l) => l.snapVitB3));
+  const avgVitC = avg(logs.map((l) => l.snapVitC));
   const complianceRate = totalLogs ? round1((compliantLogs / totalLogs) * 100) : 0;
 
   // Daily trend series
@@ -175,6 +189,20 @@ export async function GET(request: Request) {
       avgPctProtein,
       avgPctLemak,
       avgPctKarbo,
+      avgEnergi,
+      avgProtein,
+      avgLemak,
+      avgKarbo,
+      avgSerat,
+      avgKalsium,
+      avgBesi,
+      avgNatrium,
+      avgZinc,
+      avgVitA,
+      avgVitB1,
+      avgVitB2,
+      avgVitB3,
+      avgVitC,
     },
     dailyTrend,
     sppgComparison,

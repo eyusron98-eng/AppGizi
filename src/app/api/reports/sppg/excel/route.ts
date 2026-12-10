@@ -3,7 +3,7 @@ import ExcelJS from "exceljs";
 import { prisma } from "@/lib/prisma";
 import { getSessionUser, scopeSppgFilter } from "@/lib/auth";
 import { round1 } from "@/lib/nutrition-engine";
-import { COMPLIANCE_LABELS, LOG_STATUS_LABELS } from "@/lib/constants";
+import { LOG_STATUS_LABELS } from "@/lib/constants";
 
 export async function GET(request: Request) {
   const user = await getSessionUser();
@@ -42,7 +42,7 @@ export async function GET(request: Request) {
       kitchen: true,
       targetGroup: true,
       verifiedBy: { select: { name: true } },
-      items: true,
+      items: { orderBy: { energi: "desc" } },
     },
     orderBy: [{ logDate: "asc" }, { kitchen: { code: "asc" } }],
   });
@@ -66,13 +66,13 @@ export async function GET(request: Request) {
     right: { style: "thin", color: { argb: "FFD1D5DB" } },
   };
 
-  // === SHEET 1: RINGKASAN SPPG ===
+  // === SHEET 1: RINGKASAN SPPG (TANPA TARGET, GIZI LENGKAP) ===
   const s1 = wb.addWorksheet("Ringkasan SPPG");
-  s1.mergeCells("A1:H1");
-  s1.getCell("A1").value = `LAPORAN PERIODIK PEMENUHAN GIZI — ${sppg.name.toUpperCase()}`;
+  s1.mergeCells("A1:K1");
+  s1.getCell("A1").value = `LAPORAN PERIODIK KANDUNGAN GIZI MENU — ${sppg.name.toUpperCase()}`;
   s1.getCell("A1").font = { bold: true, size: 14, color: { argb: "FF0F5132" } };
 
-  s1.mergeCells("A2:H2");
+  s1.mergeCells("A2:K2");
   s1.getCell("A2").value = `${sppg.address} | Kode: ${sppg.code} | Periode: ${startDate} s.d. ${endDate}`;
   s1.getCell("A2").font = { italic: true, size: 10, color: { argb: "FF4B5563" } };
 
@@ -86,18 +86,34 @@ export async function GET(request: Request) {
     logs.reduce((a, l) => a + l.portionsActual, 0),
   ]);
   s1.addRow([
-    "Rata-rata % AKG Energi",
-    `${avg(logs.map((l) => l.pctAkgEnergi))}%`,
+    "Rata-rata Energi (kkal)",
+    avg(logs.map((l) => l.snapEnergi)),
     "",
-    "Rata-rata % AKG Protein",
-    `${avg(logs.map((l) => l.pctAkgProtein))}%`,
+    "Rata-rata Protein (g)",
+    avg(logs.map((l) => l.snapProtein)),
+    "",
+    "Rata-rata Lemak (g)",
+    avg(logs.map((l) => l.snapLemak)),
   ]);
   s1.addRow([
-    "Tingkat Kepatuhan Standar",
-    `${logs.length ? round1((logs.filter((l) => l.complianceStatus === "MEMENUHI").length / logs.length) * 100) : 0}%`,
+    "Rata-rata Karbohidrat (g)",
+    avg(logs.map((l) => l.snapKarbo)),
+    "",
+    "Rata-rata Serat (g)",
+    avg(logs.map((l) => l.snapSerat)),
     "",
     "Filter Status",
     onlyVerified ? "Hanya Terverifikasi" : "Semua Catatan",
+  ]);
+  s1.addRow([
+    "Rata-rata Vit A (mcg)",
+    avg(logs.map((l) => l.snapVitA)),
+    "",
+    "Rata-rata Vit B1/B2/B3 (mg)",
+    `${avg(logs.map((l) => l.snapVitB1))} / ${avg(logs.map((l) => l.snapVitB2))} / ${avg(logs.map((l) => l.snapVitB3))}`,
+    "",
+    "Rata-rata Vit C (mg)",
+    avg(logs.map((l) => l.snapVitC)),
   ]);
   s1.addRow([]);
 
@@ -105,11 +121,14 @@ export async function GET(request: Request) {
     "Kode Dapur",
     "Nama Dapur",
     "Penanggung Jawab",
-    "Jumlah Log",
+    "Jumlah Menu",
     "Total Porsi Aktual",
-    "Rata-rata Energi (kkal)",
-    "Rata-rata % AKG Energi",
-    "Rata-rata % AKG Protein",
+    "Energi (kkal)",
+    "Protein (g)",
+    "Lemak (g)",
+    "Karbohidrat (g)",
+    "Serat (g)",
+    "Vit C (mg)",
   ]);
   kHeader.eachCell((cell) => {
     cell.fill = headerFill;
@@ -126,8 +145,11 @@ export async function GET(request: Request) {
       kLogs.length,
       kLogs.reduce((a, l) => a + l.portionsActual, 0),
       avg(kLogs.map((l) => l.snapEnergi)),
-      `${avg(kLogs.map((l) => l.pctAkgEnergi))}%`,
-      `${avg(kLogs.map((l) => l.pctAkgProtein))}%`,
+      avg(kLogs.map((l) => l.snapProtein)),
+      avg(kLogs.map((l) => l.snapLemak)),
+      avg(kLogs.map((l) => l.snapKarbo)),
+      avg(kLogs.map((l) => l.snapSerat)),
+      avg(kLogs.map((l) => l.snapVitC)),
     ]);
     row.eachCell((cell) => {
       cell.border = borderThin;
@@ -135,20 +157,20 @@ export async function GET(request: Request) {
   }
 
   s1.columns = [
-    { width: 22 }, { width: 26 }, { width: 22 }, { width: 16 },
-    { width: 20 }, { width: 22 }, { width: 22 }, { width: 22 },
+    { width: 22 }, { width: 26 }, { width: 22 }, { width: 15 },
+    { width: 18 }, { width: 15 }, { width: 14 }, { width: 14 },
+    { width: 16 }, { width: 14 }, { width: 14 },
   ];
 
-  // === SHEET 2: LOG GIZI HARIAN ===
+  // === SHEET 2: LOG GIZI HARIAN (TANPA TARGET, GIZI LENGKAP + VITAMIN) ===
   const s2 = wb.addWorksheet("Log Gizi Harian");
   const s2Header = s2.addRow([
-    "Tanggal", "Dapur", "Kelompok Sasaran", "Menu",
+    "Tanggal", "Dapur", "Kelompok Porsi", "Menu", "Deskripsi Menu", "Catatan Khusus (Alergi/Balita)",
     "Porsi Rencana", "Porsi Aktual",
-    "Energi (kkal)", "Target Energi BGN", "% AKG Energi",
-    "Protein (g)", "Target Protein BGN", "% AKG Protein",
-    "Lemak (g)", "Karbo (g)", "Serat (g)",
-    "Kalsium (mg)", "Zat Besi (mg)", "Natrium (mg)", "Zinc (mg)", "Vit A (mcg)", "Vit C (mg)",
-    "Kepatuhan BGN", "Status Verifikasi",
+    "Energi (kkal)", "Protein (g)", "Lemak (g)", "Karbohidrat (g)", "Serat (g)",
+    "Kalsium (mg)", "Zat Besi (mg)", "Natrium (mg)", "Zinc (mg)",
+    "Vit A (mcg)", "Vit B1 (mg)", "Vit B2 (mg)", "Vit B3 (mg)", "Vit C (mg)",
+    "Status Verifikasi",
   ]);
   s2Header.eachCell((cell) => {
     cell.fill = headerFill;
@@ -162,14 +184,12 @@ export async function GET(request: Request) {
       l.kitchen.name,
       l.targetGroup.name,
       l.menuTitle,
+      l.menuDescription || "-",
+      l.specialNotes || "-",
       l.portionsPlanned,
       l.portionsActual,
       l.snapEnergi,
-      l.snapTargetEnergi,
-      `${l.pctAkgEnergi}%`,
       l.snapProtein,
-      l.snapTargetProtein,
-      `${l.pctAkgProtein}%`,
       l.snapLemak,
       l.snapKarbo,
       l.snapSerat,
@@ -178,8 +198,10 @@ export async function GET(request: Request) {
       l.snapNatrium,
       l.snapZinc,
       l.snapVitA,
+      l.snapVitB1,
+      l.snapVitB2,
+      l.snapVitB3,
       l.snapVitC,
-      COMPLIANCE_LABELS[l.complianceStatus] || l.complianceStatus,
       LOG_STATUS_LABELS[l.status] || l.status,
     ]);
     row.eachCell((cell) => {
@@ -187,15 +209,16 @@ export async function GET(request: Request) {
     });
   }
   s2.columns.forEach((col, i) => {
-    col.width = i === 3 ? 42 : i === 1 || i === 2 ? 22 : 14;
+    col.width = i === 3 ? 38 : i === 4 || i === 5 ? 30 : i === 1 || i === 2 ? 22 : 14;
   });
 
   // === SHEET 3: RINCIAN BAHAN & BDD ===
   const s3 = wb.addWorksheet("Rincian Bahan & BDD");
   const s3Header = s3.addRow([
-    "Tanggal", "Dapur", "Kelompok Sasaran", "Bahan Pangan", "Sumber",
-    "Mode Input", "Jumlah Input", "BDD (%)", "Gram Efektif BDD", "Serapan Minyak (g)",
-    "Energi (kkal)", "Protein (g)", "Lemak (g)", "Karbo (g)", "Serat (g)", "Fe (mg)", "Kalsium (mg)",
+    "Tanggal", "Dapur", "Menu", "Kelompok Porsi", "Bahan Pangan", "Sumber",
+    "Mode Input", "Jumlah Input", "BDD (%)", "Gram Efektif BDD",
+    "Energi (kkal)", "Protein (g)", "Lemak (g)", "Karbo (g)", "Serat (g)",
+    "Kalsium (mg)", "Fe (mg)", "Vit A (mcg)", "Vit B1 (mg)", "Vit B2 (mg)", "Vit B3 (mg)", "Vit C (mg)",
   ]);
   s3Header.eachCell((cell) => {
     cell.fill = headerFill;
@@ -208,6 +231,7 @@ export async function GET(request: Request) {
       const row = s3.addRow([
         l.logDate.toISOString().slice(0, 10),
         l.kitchen.name,
+        l.menuTitle,
         l.targetGroup.name,
         item.foodNameSnap,
         item.foodSourceSnap,
@@ -215,14 +239,18 @@ export async function GET(request: Request) {
         item.urtUnitName ? `${item.quantity} ${item.urtUnitName}` : `${item.quantity} g`,
         item.bddPctSnap,
         item.effectiveGrams,
-        item.oilAbsorptionGrams,
         item.energi,
         item.protein,
         item.lemak,
         item.karbohidrat,
         item.serat,
-        item.besi,
         item.kalsium,
+        item.besi,
+        item.vitA,
+        item.vitB1,
+        item.vitB2,
+        item.vitB3,
+        item.vitC,
       ]);
       row.eachCell((cell) => {
         cell.border = borderThin;
@@ -230,7 +258,7 @@ export async function GET(request: Request) {
     }
   }
   s3.columns.forEach((col, i) => {
-    col.width = i === 3 ? 32 : i === 1 || i === 2 ? 22 : 15;
+    col.width = i === 2 || i === 4 ? 32 : i === 1 || i === 3 ? 22 : 14;
   });
 
   const buffer = await wb.xlsx.writeBuffer();

@@ -44,6 +44,20 @@ interface AnalyticsData {
     avgPctProtein: number;
     avgPctLemak: number;
     avgPctKarbo: number;
+    avgEnergi: number;
+    avgProtein: number;
+    avgLemak: number;
+    avgKarbo: number;
+    avgSerat: number;
+    avgKalsium: number;
+    avgBesi: number;
+    avgNatrium: number;
+    avgZinc: number;
+    avgVitA: number;
+    avgVitB1: number;
+    avgVitB2: number;
+    avgVitB3: number;
+    avgVitC: number;
   };
   dailyTrend: {
     date: string;
@@ -125,7 +139,7 @@ export default function DashboardPage() {
   return (
     <AppShell
       title="Dashboard Analitik Gizi"
-      subtitle="Pemantauan pencapaian % AKG, produksi porsi harian, dan kepatuhan standar lintas SPPG & dapur"
+      subtitle="Pemantauan kandungan zat gizi lengkap (Makro, Serat, Mineral & Vitamin), produksi porsi harian, dan status verifikasi lintas SPPG"
       actions={
         <>
           <Link
@@ -143,7 +157,7 @@ export default function DashboardPage() {
             className="inline-flex items-center gap-1.5 rounded-xl border border-[#dfe5de] bg-white hover:bg-[#f1f4ee] px-3.5 py-2 text-xs sm:text-sm font-semibold text-[#14211b] transition-colors"
           >
             <FileSpreadsheet className="h-4 w-4 text-emerald-700" />
-            <span className="hidden sm:inline">Laporan SPPG</span>
+            <span className="hidden sm:inline">Handbook &amp; Laporan SPPG</span>
           </Link>
         </>
       }
@@ -185,13 +199,13 @@ export default function DashboardPage() {
           />
         </div>
         <div className="text-xs text-[#52635b] ml-auto hidden xl:block">
-          Master aktif: <span className="font-num font-semibold text-[#14211b]">{kpi?.foodCount ?? 0}</span> bahan TKPI/DKBM •{" "}
+          Master aktif: <span className="font-num font-semibold text-[#14211b]">{kpi?.foodCount ?? 0}</span> bahan TKPI 2017/2019 &amp; DKBM •{" "}
           <span className="font-num font-semibold text-[#14211b]">{kpi?.recipeCount ?? 0}</span> resep standar
         </div>
       </div>
 
       {/* KPI Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4 mb-6">
+      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4 mb-5">
         <div className="bg-white rounded-2xl border border-[#dfe5de] p-5">
           <div className="flex items-center justify-between">
             <span className="text-xs font-semibold text-[#52635b]">Total Porsi Tersaji</span>
@@ -215,22 +229,24 @@ export default function DashboardPage() {
             {loading ? "—" : `${kpi?.complianceRate ?? 0}%`}
           </div>
           <div className="mt-1 text-xs text-[#52635b]">
-            Target ideal 90–115% Energi &amp; ≥90% Protein
+            Acuan Juknis BGN (PK 20–25% &amp; PB 30–35% AKG)
           </div>
         </div>
 
         <div className="bg-white rounded-2xl border border-[#dfe5de] p-5">
           <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold text-[#52635b]">Rata-rata % AKG (Energi / Protein)</span>
+            <span className="text-xs font-semibold text-[#52635b]">Rata-rata Energi / Protein</span>
             <Activity className="h-4.5 w-4.5 text-amber-600" />
           </div>
           <div className="mt-2.5 text-xl sm:text-2xl font-extrabold font-num text-[#14211b] whitespace-nowrap">
-            {loading ? "—" : `${kpi?.avgPctEnergi ?? 0}%`}
-            <span className="text-base text-[#52635b] font-semibold"> / {kpi?.avgPctProtein ?? 0}%</span>
+            {loading ? "—" : `${kpi?.avgEnergi ?? 0}`}
+            <span className="text-xs font-normal text-[#52635b]"> kkal</span>
+            <span className="text-base text-[#52635b] font-semibold"> / {kpi?.avgProtein ?? 0}g</span>
           </div>
           <div className="mt-1 text-xs text-[#52635b]">
-            Lemak <span className="font-num font-semibold">{kpi?.avgPctLemak ?? 0}%</span> • Karbo{" "}
-            <span className="font-num font-semibold">{kpi?.avgPctKarbo ?? 0}%</span>
+            Lemak <span className="font-num font-semibold">{kpi?.avgLemak ?? 0}g</span> • Karbo{" "}
+            <span className="font-num font-semibold">{kpi?.avgKarbo ?? 0}g</span> • Serat{" "}
+            <span className="font-num font-semibold">{kpi?.avgSerat ?? 0}g</span>
           </div>
         </div>
 
@@ -252,6 +268,44 @@ export default function DashboardPage() {
               "Semua log harian sudah terverifikasi"
             )}
           </div>
+        </div>
+      </div>
+
+      {/* Complete Nutrient Profile Strip (Makro, Serat, Mineral & Vitamin) */}
+      <div className="bg-white rounded-2xl border border-[#dfe5de] p-4 mb-6">
+        <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+          <h2 className="text-xs font-bold uppercase tracking-wider text-emerald-900">
+            Profil Rata-rata Gizi Lengkap per Porsi (Makro, Serat, Mineral &amp; Vitamin)
+          </h2>
+          <span className="text-[11px] text-[#52635b]">
+            Dihitung dari {kpi?.totalLogs ?? 0} log menu pada periode terpilih
+          </span>
+        </div>
+        <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2.5 font-num text-center">
+          {[
+            { label: "Energi", val: `${kpi?.avgEnergi ?? 0}`, unit: "kkal", tone: "bg-emerald-50/70 border-emerald-200" },
+            { label: "Protein", val: `${kpi?.avgProtein ?? 0}`, unit: "g", tone: "bg-emerald-50/70 border-emerald-200" },
+            { label: "Lemak", val: `${kpi?.avgLemak ?? 0}`, unit: "g", tone: "bg-[#f7f8f5] border-[#e7ece6]" },
+            { label: "Karbohidrat", val: `${kpi?.avgKarbo ?? 0}`, unit: "g", tone: "bg-[#f7f8f5] border-[#e7ece6]" },
+            { label: "Serat", val: `${kpi?.avgSerat ?? 0}`, unit: "g", tone: "bg-[#f7f8f5] border-[#e7ece6]" },
+            { label: "Kalsium (Ca)", val: `${kpi?.avgKalsium ?? 0}`, unit: "mg", tone: "bg-[#f7f8f5] border-[#e7ece6]" },
+            { label: "Zat Besi (Fe)", val: `${kpi?.avgBesi ?? 0}`, unit: "mg", tone: "bg-[#f7f8f5] border-[#e7ece6]" },
+            { label: "Zinc (Zn)", val: `${kpi?.avgZinc ?? 0}`, unit: "mg", tone: "bg-[#f7f8f5] border-[#e7ece6]" },
+            { label: "Natrium (Na)", val: `${kpi?.avgNatrium ?? 0}`, unit: "mg", tone: "bg-[#f7f8f5] border-[#e7ece6]" },
+            { label: "Vitamin A", val: `${kpi?.avgVitA ?? 0}`, unit: "mcg", tone: "bg-amber-50/60 border-amber-200/70" },
+            { label: "Vitamin B1", val: `${kpi?.avgVitB1 ?? 0}`, unit: "mg", tone: "bg-amber-50/60 border-amber-200/70" },
+            { label: "Vitamin B2", val: `${kpi?.avgVitB2 ?? 0}`, unit: "mg", tone: "bg-amber-50/60 border-amber-200/70" },
+            { label: "Vitamin B3", val: `${kpi?.avgVitB3 ?? 0}`, unit: "mg", tone: "bg-amber-50/60 border-amber-200/70" },
+            { label: "Vitamin C", val: `${kpi?.avgVitC ?? 0}`, unit: "mg", tone: "bg-amber-50/60 border-amber-200/70" },
+          ].map((n) => (
+            <div key={n.label} className={`rounded-xl border px-2.5 py-2 ${n.tone}`}>
+              <div className="text-[10px] font-sans font-semibold text-[#52635b]">{n.label}</div>
+              <div className="text-sm font-extrabold text-[#14211b] mt-0.5">
+                {loading ? "—" : n.val}{" "}
+                <span className="text-[10px] font-normal text-[#52635b]">{n.unit}</span>
+              </div>
+            </div>
+          ))}
         </div>
       </div>
 

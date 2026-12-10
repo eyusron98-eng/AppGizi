@@ -13,6 +13,7 @@ const createFoodSchema = z.object({
     "MINYAK_LEMAK", "GULA_BUMBU", "KEMASAN_ING", "LAINNYA",
   ]),
   source: z.enum(["TKPI", "DKBM", "CUSTOM_ING", "FATSECRET"]).default("CUSTOM_ING"),
+  sourceYear: z.coerce.number().int().min(1990).max(2030).nullable().optional(),
   bddPct: z.coerce.number().min(1).max(100).default(100),
   rawToCookedFactor: z.coerce.number().min(0.1).max(5).default(1.0),
   // Opsional: jika input dari label ING kemasan (misal takaran saji 125g/ml), otomatis dikonversi ke per 100g
@@ -29,6 +30,9 @@ const createFoodSchema = z.object({
   kalium: z.coerce.number().min(0).default(0),
   zinc: z.coerce.number().min(0).default(0),
   vitA: z.coerce.number().min(0).default(0),
+  vitB1: z.coerce.number().min(0).default(0),
+  vitB2: z.coerce.number().min(0).default(0),
+  vitB3: z.coerce.number().min(0).default(0),
   vitC: z.coerce.number().min(0).default(0),
   notes: z.string().optional(),
   urts: z
@@ -70,7 +74,7 @@ export async function GET(request: Request) {
       urtConversions: true,
     },
     orderBy: [{ source: "asc" }, { name: "asc" }],
-    take: 250,
+    take: 400,
   });
 
   return NextResponse.json({ foods });
@@ -101,6 +105,7 @@ export async function POST(request: Request) {
         name: d.name.trim(),
         category: d.category,
         source: d.source,
+        sourceYear: d.sourceYear ?? (d.source === "TKPI" ? 2019 : null),
         sppgId: user.role === "ADMIN_PUSAT" ? null : user.sppgId,
         bddPct: d.bddPct,
         rawToCookedFactor: d.rawToCookedFactor,
@@ -116,6 +121,9 @@ export async function POST(request: Request) {
         kalium: r2(d.kalium),
         zinc: r2(d.zinc),
         vitA: r2(d.vitA),
+        vitB1: r2(d.vitB1),
+        vitB2: r2(d.vitB2),
+        vitB3: r2(d.vitB3),
         vitC: r2(d.vitC),
         notes:
           d.servingBasisGrams !== 100
