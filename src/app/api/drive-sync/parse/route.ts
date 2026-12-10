@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { getSessionUser } from "@/lib/auth";
-import { assertValidDriveId, runGsheetsJson } from "@/lib/google-cli";
+import { assertValidDriveId, readSpreadsheetRange } from "@/lib/google-cli";
 import { parseKitchenMenuSheet } from "@/lib/drive-menu-parser";
 
 export async function GET(request: Request) {
@@ -22,7 +22,7 @@ export async function GET(request: Request) {
     const range = `'${escapedTab}'!A1:P70`;
 
     const [rows, foods] = await Promise.all([
-      runGsheetsJson<string[][]>(["readonly", "read", spreadsheetId, range]),
+      readSpreadsheetRange(spreadsheetId, range),
       prisma.foodItem.findMany({
         include: { urtConversions: true },
         orderBy: { name: "asc" },
@@ -32,7 +32,7 @@ export async function GET(request: Request) {
     const parsed = parseKitchenMenuSheet({
       sheetName,
       spreadsheetTitle,
-      rows: Array.isArray(rows) ? rows : [],
+      rows,
       foods,
     });
 

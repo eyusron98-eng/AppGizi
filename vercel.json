@@ -1,0 +1,15 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": "nextjs",
+  "functions": {
+    "src/app/api/drive-sync/**/*.ts": {
+      "maxDuration": 30
+    },
+    "src/app/api/reports/**/*.ts": {
+      "maxDuration": 30
+    },
+    "src/app/api/excel-sync/**/*.ts": {
+      "maxDuration": 30
+    }
+  }
+}

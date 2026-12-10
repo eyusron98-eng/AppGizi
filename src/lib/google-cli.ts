@@ -1,5 +1,6 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
+import { SignJWT, importPKCS8 } from "jose";
 
 const execFileAsync = promisify(execFile);
 
@@ -7,6 +8,30 @@ export const DEFAULT_DRIVE_ROOT_FOLDER_ID =
   process.env.GOOGLE_DRIVE_MENU_FOLDER_ID || "1PUmMn8SyISrASb_YN-UlJCy1uo7lh4OG";
 
 const DRIVE_ID_REGEX = /^[a-zA-Z0-9_-]{5,120}$/;
+const GOOGLE_TOKEN_URL = "https://oauth2.googleapis.com/token";
+const GOOGLE_SCOPES = [
+  "https://www.googleapis.com/auth/drive.readonly",
+  "https://www.googleapis.com/auth/spreadsheets.readonly",
+].join(" ");
+
+export interface DriveEntry {
+  id: string;
+  name: string;
+  mimeType: string;
+  modifiedTime?: string;
+}
+
+export interface SheetTabMeta {
+  id: number;
+  title: string;
+}
+
+export interface ServiceAccountCredentials {
+  clientEmail: string;
+  privateKey: string;
+}
+
+let cachedAccessToken: { token: string; expiresAt: number } | null = null;
 
 export function assertValidDriveId(id: string): string {
   const clean = id.trim();
@@ -16,7 +41,92 @@ export function assertValidDriveId(id: string): string {
   return clean;
 }
 
-export async function runGdriveJson<T = unknown>(args: string[]): Promise<T> {
+/**
+ * Membaca kredensial Google Service Account dari ENV:
+ * - Mendukung GOOGLE_SERVICE_ACCOUNT_JSON (seluruh JSON string atau Base64)
+ * - Atau pasangan GOOGLE_SERVICE_ACCOUNT_EMAIL + GOOGLE_SERVICE_ACCOUNT_PRIVATE_KEY
+ */
+export function parseServiceAccountFromEnv(
+  env: Record<string, string | undefined> = process.env
+): ServiceAccountCredentials | null {
+  const jsonRaw = env.GOOGLE_SERVICE_ACCOUNT_JSON?.trim();
+  if (jsonRaw) {
+    try {
+      const decoded = jsonRaw.startsWith("{")
+        ? jsonRaw
+        : Buffer.from(jsonRaw, "base64").toString("utf8");
+      const parsed = JSON.parse(decoded) as {
+        client_email?: string;
+        private_key?: string;
+      };
+      if (parsed.client_email && parsed.private_key) {
+        return {
+          clientEmail: parsed.client_email.trim(),
+          privateKey: parsed.private_key.replace(/\\n/g, "\n"),
+        };
+      }
+    } catch {
+      throw new Error("Format GOOGLE_SERVICE_ACCOUNT_JSON tidak valid");
+    }
+  }
+
+  const email = env.GOOGLE_SERVICE_ACCOUNT_EMAIL?.trim();
+  const key = env.GOOGLE_SERVICE_ACCOUNT_PRIVATE_KEY?.trim();
+  if (email && key) {
+    return {
+      clientEmail: email,
+      privateKey: key.replace(/^"|"$/g, "").replace(/\\n/g, "\n"),
+    };
+  }
+
+  return null;
+}
+
+export function getGoogleAuthMode(): "service_account" | "local_cli" {
+  return parseServiceAccountFromEnv() ? "service_account" : "local_cli";
+}
+
+async function getServiceAccountAccessToken(
+  creds: ServiceAccountCredentials
+): Promise<string> {
+  const now = Date.now();
+  if (cachedAccessToken && cachedAccessToken.expiresAt > now + 60_000) {
+    return cachedAccessToken.token;
+  }
+
+  const key = await importPKCS8(creds.privateKey, "RS256");
+  const assertion = await new SignJWT({ scope: GOOGLE_SCOPES })
+    .setProtectedHeader({ alg: "RS256", typ: "JWT" })
+    .setIssuer(creds.clientEmail)
+    .setSubject(creds.clientEmail)
+    .setAudience(GOOGLE_TOKEN_URL)
+    .setIssuedAt()
+    .setExpirationTime("1h")
+    .sign(key);
+
+  const res = await fetch(GOOGLE_TOKEN_URL, {
+    method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({
+      grant_type: "urn:ietf:params:oauth:grant-type:jwt-bearer",
+      assertion,
+    }),
+  });
+
+  if (!res.ok) {
+    const errText = await res.text();
+    throw new Error(`Autentikasi Google Service Account gagal (${res.status}): ${errText}`);
+  }
+
+  const data = (await res.json()) as { access_token: string; expires_in?: number };
+  cachedAccessToken = {
+    token: data.access_token,
+    expiresAt: now + ((data.expires_in || 3600) - 120) * 1000,
+  };
+  return data.access_token;
+}
+
+async function runGdriveCliJson<T = unknown>(args: string[]): Promise<T> {
   const { stdout } = await execFileAsync("gdrive", [...args, "--json"], {
     timeout: 25000,
     maxBuffer: 10 * 1024 * 1024,
@@ -24,10 +134,128 @@ export async function runGdriveJson<T = unknown>(args: string[]): Promise<T> {
   return JSON.parse(stdout) as T;
 }
 
-export async function runGsheetsJson<T = unknown>(args: string[]): Promise<T> {
+async function runGsheetsCliJson<T = unknown>(args: string[]): Promise<T> {
   const { stdout } = await execFileAsync("gsheets", [...args, "--json"], {
     timeout: 25000,
     maxBuffer: 10 * 1024 * 1024,
   });
   return JSON.parse(stdout) as T;
+}
+
+/**
+ * Daftar file/folder dalam folder Google Drive (otomatis pakai Service Account REST API di Vercel/VPS,
+ * atau fallback ke gdrive CLI di lingkungan preview lokal).
+ */
+export async function listDriveEntries(
+  folderId: string,
+  maxItems = 60
+): Promise<DriveEntry[]> {
+  const safeId = assertValidDriveId(folderId);
+  const creds = parseServiceAccountFromEnv();
+
+  if (creds) {
+    const token = await getServiceAccountAccessToken(creds);
+    const params = new URLSearchParams({
+      q: `'${safeId}' in parents and trashed = false`,
+      fields: "files(id,name,mimeType,modifiedTime)",
+      pageSize: String(Math.min(100, Math.max(10, maxItems))),
+      orderBy: "modifiedTime desc",
+      supportsAllDrives: "true",
+      includeItemsFromAllDrives: "true",
+    });
+
+    const res = await fetch(`https://www.googleapis.com/drive/v3/files?${params.toString()}`, {
+      headers: { Authorization: `Bearer ${token}` },
+      cache: "no-store",
+    });
+
+    if (!res.ok) {
+      const errBody = await res.text();
+      throw new Error(
+        `Google Drive API error (${res.status}). Pastikan folder Drive sudah di-share (Viewer) ke ${creds.clientEmail}. Detail: ${errBody}`
+      );
+    }
+
+    const data = (await res.json()) as { files?: DriveEntry[] };
+    return data.files || [];
+  }
+
+  return runGdriveCliJson<DriveEntry[]>([
+    "readonly",
+    "ls",
+    safeId,
+    "--max",
+    String(maxItems),
+  ]);
+}
+
+/**
+ * Daftar seluruh tab/worksheet dalam sebuah Google Spreadsheet.
+ */
+export async function listSpreadsheetTabs(
+  spreadsheetId: string
+): Promise<SheetTabMeta[]> {
+  const safeId = assertValidDriveId(spreadsheetId);
+  const creds = parseServiceAccountFromEnv();
+
+  if (creds) {
+    const token = await getServiceAccountAccessToken(creds);
+    const res = await fetch(
+      `https://sheets.googleapis.com/v4/spreadsheets/${safeId}?fields=sheets.properties(sheetId,title)`,
+      {
+        headers: { Authorization: `Bearer ${token}` },
+        cache: "no-store",
+      }
+    );
+
+    if (!res.ok) {
+      const errBody = await res.text();
+      throw new Error(`Google Sheets API error (${res.status}): ${errBody}`);
+    }
+
+    const data = (await res.json()) as {
+      sheets?: { properties?: { sheetId?: number; title?: string } }[];
+    };
+
+    return (data.sheets || []).map((s, idx) => ({
+      id: s.properties?.sheetId ?? idx,
+      title: s.properties?.title || `Sheet${idx + 1}`,
+    }));
+  }
+
+  return runGsheetsCliJson<SheetTabMeta[]>(["readonly", "list-sheets", safeId]);
+}
+
+/**
+ * Membaca range 2D dari sebuah tab Google Spreadsheet.
+ */
+export async function readSpreadsheetRange(
+  spreadsheetId: string,
+  range: string
+): Promise<string[][]> {
+  const safeId = assertValidDriveId(spreadsheetId);
+  const creds = parseServiceAccountFromEnv();
+
+  if (creds) {
+    const token = await getServiceAccountAccessToken(creds);
+    const encodedRange = encodeURIComponent(range);
+    const res = await fetch(
+      `https://sheets.googleapis.com/v4/spreadsheets/${safeId}/values/${encodedRange}?valueRenderOption=FORMATTED_VALUE`,
+      {
+        headers: { Authorization: `Bearer ${token}` },
+        cache: "no-store",
+      }
+    );
+
+    if (!res.ok) {
+      const errBody = await res.text();
+      throw new Error(`Gagal membaca range Sheets (${res.status}): ${errBody}`);
+    }
+
+    const data = (await res.json()) as { values?: string[][] };
+    return data.values || [];
+  }
+
+  const rows = await runGsheetsCliJson<string[][]>(["readonly", "read", safeId, range]);
+  return Array.isArray(rows) ? rows : [];
 }

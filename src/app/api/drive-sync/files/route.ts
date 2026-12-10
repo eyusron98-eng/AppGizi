@@ -1,13 +1,6 @@
 import { NextResponse } from "next/server";
 import { getSessionUser } from "@/lib/auth";
-import { assertValidDriveId, runGdriveJson } from "@/lib/google-cli";
-
-interface DriveEntry {
-  id: string;
-  name: string;
-  mimeType: string;
-  modifiedTime?: string;
-}
+import { assertValidDriveId, listDriveEntries } from "@/lib/google-cli";
 
 export async function GET(request: Request) {
   const user = await getSessionUser();
@@ -17,13 +10,7 @@ export async function GET(request: Request) {
     const { searchParams } = new URL(request.url);
     const folderId = assertValidDriveId(searchParams.get("folderId") || "");
 
-    const entries = await runGdriveJson<DriveEntry[]>([
-      "readonly",
-      "ls",
-      folderId,
-      "--max",
-      "60",
-    ]);
+    const entries = await listDriveEntries(folderId, 60);
 
     const spreadsheets = entries
       .filter((e) => e.mimeType === "application/vnd.google-apps.spreadsheet")

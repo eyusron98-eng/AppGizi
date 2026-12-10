@@ -1,13 +1,8 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { getSessionUser } from "@/lib/auth";
-import { assertValidDriveId, runGsheetsJson } from "@/lib/google-cli";
+import { assertValidDriveId, listSpreadsheetTabs } from "@/lib/google-cli";
 import { inferDateFromSheetAndTitle, isDailyMenuTab } from "@/lib/drive-menu-parser";
-
-interface SheetTab {
-  id: number;
-  title: string;
-}
 
 export async function GET(request: Request) {
   const user = await getSessionUser();
@@ -19,11 +14,7 @@ export async function GET(request: Request) {
     const kitchenId = searchParams.get("kitchenId") || "";
     const spreadsheetTitle = searchParams.get("spreadsheetTitle") || "";
 
-    const rawTabs = await runGsheetsJson<SheetTab[]>([
-      "readonly",
-      "list-sheets",
-      spreadsheetId,
-    ]);
+    const rawTabs = await listSpreadsheetTabs(spreadsheetId);
 
     // Ambil tanggal-tanggal yang sudah dikonfirmasi (VERIFIED) di dapur ini
     const confirmedDateMap = new Map<string, number>();

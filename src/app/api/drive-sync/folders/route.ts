@@ -4,15 +4,9 @@ import { getSessionUser } from "@/lib/auth";
 import {
   assertValidDriveId,
   DEFAULT_DRIVE_ROOT_FOLDER_ID,
-  runGdriveJson,
+  getGoogleAuthMode,
+  listDriveEntries,
 } from "@/lib/google-cli";
-
-interface DriveEntry {
-  id: string;
-  name: string;
-  mimeType: string;
-  modifiedTime?: string;
-}
 
 export async function GET(request: Request) {
   const user = await getSessionUser();
@@ -25,7 +19,7 @@ export async function GET(request: Request) {
     );
 
     const [entries, kitchens] = await Promise.all([
-      runGdriveJson<DriveEntry[]>(["readonly", "ls", rootId, "--max", "50"]),
+      listDriveEntries(rootId, 50),
       prisma.kitchen.findMany({
         include: { sppg: { select: { id: true, code: true, name: true } } },
         orderBy: { name: "asc" },
@@ -59,6 +53,7 @@ export async function GET(request: Request) {
 
     return NextResponse.json({
       rootFolderId: rootId,
+      authMode: getGoogleAuthMode(),
       folders,
       kitchens: kitchens.map((k) => ({
         id: k.id,
