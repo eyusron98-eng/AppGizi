@@ -24,6 +24,9 @@ const confirmSchema = z.object({
   menuDescription: z.string().max(1200).nullable().optional(),
   specialNotes: z.string().max(1200).nullable().optional(),
   photoUrl: z.string().max(700000).nullable().optional(),
+  photoUrlBesar: z.string().max(700000).nullable().optional(),
+  photoUrlKecil: z.string().max(700000).nullable().optional(),
+  photoUrlBalita: z.string().max(700000).nullable().optional(),
   spreadsheetName: z.string().default(""),
   sheetName: z.string().default(""),
   saveBesar: z.boolean().default(true),
@@ -73,6 +76,7 @@ export async function POST(request: Request) {
       variantLabel: "Porsi Besar" | "Porsi Kecil" | "Porsi Kecil - Balita",
       targetGroup: NonNullable<typeof tgBesar>,
       portions: number,
+      variantPhotoUrl: string | null,
       filterFn: (it: z.infer<typeof confirmItemSchema>) => boolean,
       getGrams: (it: z.infer<typeof confirmItemSchema>) => number
     ) => {
@@ -118,7 +122,7 @@ export async function POST(request: Request) {
           menuTitle: `[${variantLabel}] ${d.menuTitle}`,
           menuDescription: d.menuDescription?.trim() || null,
           specialNotes: d.specialNotes?.trim() || null,
-          photoUrl: d.photoUrl || null,
+          photoUrl: variantPhotoUrl,
           portionsPlanned: portions,
           portionsActual: portions,
           status: "VERIFIED",
@@ -199,6 +203,7 @@ export async function POST(request: Request) {
         "Porsi Besar",
         tgBesar,
         d.portionsBesar,
+        d.photoUrlBesar || d.photoUrl || null,
         (it) => it.allocationTag === "REGULER",
         (it) => it.gramsBesar
       );
@@ -208,6 +213,7 @@ export async function POST(request: Request) {
         "Porsi Kecil",
         tgKecil,
         d.portionsKecil,
+        d.photoUrlKecil || d.photoUrl || null,
         (it) => it.allocationTag === "REGULER" || it.allocationTag === "KHUSUS_SD",
         (it) => it.gramsKecil
       );
@@ -217,6 +223,7 @@ export async function POST(request: Request) {
         "Porsi Kecil - Balita",
         tgKecil,
         d.portionsBalita,
+        d.photoUrlBalita || d.photoUrlKecil || d.photoUrl || null,
         (it) => it.allocationTag === "REGULER" || it.allocationTag === "KHUSUS_BALITA",
         (it) => (it.gramsBalita > 0 ? it.gramsBalita : it.gramsKecil)
       );
