@@ -82,8 +82,10 @@ export function parseServiceAccountFromEnv(
   return null;
 }
 
-export function getGoogleAuthMode(): "service_account" | "local_cli" {
-  return parseServiceAccountFromEnv() ? "service_account" : "local_cli";
+export function getGoogleAuthMode(): "service_account" | "api_key" | "local_cli" {
+  if (parseServiceAccountFromEnv()) return "service_account";
+  if (process.env.GOOGLE_API_KEY?.trim()) return "api_key";
+  return "local_cli";
 }
 
 async function getServiceAccountAccessToken(
@@ -143,8 +145,8 @@ async function runGsheetsCliJson<T = unknown>(args: string[]): Promise<T> {
 }
 
 /**
- * Daftar file/folder dalam folder Google Drive (otomatis pakai Service Account REST API di Vercel/VPS,
- * atau fallback ke gdrive CLI di lingkungan preview lokal).
+ * Daftar file/folder dalam folder Google Drive (otomatis pakai Service Account REST API,
+ * GOOGLE_API_KEY, atau fallback ke gdrive CLI di lingkungan preview lokal).
  */
 export async function listDriveEntries(
   folderId: string,
@@ -152,9 +154,9 @@ export async function listDriveEntries(
 ): Promise<DriveEntry[]> {
   const safeId = assertValidDriveId(folderId);
   const creds = parseServiceAccountFromEnv();
+  const apiKey = process.env.GOOGLE_API_KEY?.trim();
 
-  if (creds) {
-    const token = await getServiceAccountAccessToken(creds);
+  if (creds || apiKey) {
     const params = new URLSearchParams({
       q: `'${safeId}' in parents and trashed = false`,
       fields: "files(id,name,mimeType,modifiedTime)",
@@ -163,16 +165,24 @@ export async function listDriveEntries(
       supportsAllDrives: "true",
       includeItemsFromAllDrives: "true",
     });
+    const headers: Record<string, string> = {};
+    if (creds) {
+      headers.Authorization = `Bearer ${await getServiceAccountAccessToken(creds)}`;
+    } else if (apiKey) {
+      params.set("key", apiKey);
+    }
 
     const res = await fetch(`https://www.googleapis.com/drive/v3/files?${params.toString()}`, {
-      headers: { Authorization: `Bearer ${token}` },
+      headers,
       cache: "no-store",
     });
 
     if (!res.ok) {
       const errBody = await res.text();
       throw new Error(
-        `Google Drive API error (${res.status}). Pastikan folder Drive sudah di-share (Viewer) ke ${creds.clientEmail}. Detail: ${errBody}`
+        creds
+          ? `Google Drive API error (${res.status}). Pastikan folder Drive sudah di-share (Viewer) ke ${creds.clientEmail}. Detail: ${errBody}`
+          : `Google Drive API error (${res.status}). Pastikan folder Drive disetel "Siapa saja yang memiliki link (Pelihat)". Detail: ${errBody}`
       );
     }
 
@@ -197,15 +207,22 @@ export async function listSpreadsheetTabs(
 ): Promise<SheetTabMeta[]> {
   const safeId = assertValidDriveId(spreadsheetId);
   const creds = parseServiceAccountFromEnv();
+  const apiKey = process.env.GOOGLE_API_KEY?.trim();
 
-  if (creds) {
-    const token = await getServiceAccountAccessToken(creds);
+  if (creds || apiKey) {
+    const params = new URLSearchParams({
+      fields: "sheets.properties(sheetId,title)",
+    });
+    const headers: Record<string, string> = {};
+    if (creds) {
+      headers.Authorization = `Bearer ${await getServiceAccountAccessToken(creds)}`;
+    } else if (apiKey) {
+      params.set("key", apiKey);
+    }
+
     const res = await fetch(
-      `https://sheets.googleapis.com/v4/spreadsheets/${safeId}?fields=sheets.properties(sheetId,title)`,
-      {
-        headers: { Authorization: `Bearer ${token}` },
-        cache: "no-store",
-      }
+      `https://sheets.googleapis.com/v4/spreadsheets/${safeId}?${params.toString()}`,
+      { headers, cache: "no-store" }
     );
 
     if (!res.ok) {
@@ -235,16 +252,23 @@ export async function readSpreadsheetRange(
 ): Promise<string[][]> {
   const safeId = assertValidDriveId(spreadsheetId);
   const creds = parseServiceAccountFromEnv();
+  const apiKey = process.env.GOOGLE_API_KEY?.trim();
 
-  if (creds) {
-    const token = await getServiceAccountAccessToken(creds);
+  if (creds || apiKey) {
+    const params = new URLSearchParams({
+      valueRenderOption: "FORMATTED_VALUE",
+    });
+    const headers: Record<string, string> = {};
+    if (creds) {
+      headers.Authorization = `Bearer ${await getServiceAccountAccessToken(creds)}`;
+    } else if (apiKey) {
+      params.set("key", apiKey);
+    }
+
     const encodedRange = encodeURIComponent(range);
     const res = await fetch(
-      `https://sheets.googleapis.com/v4/spreadsheets/${safeId}/values/${encodedRange}?valueRenderOption=FORMATTED_VALUE`,
-      {
-        headers: { Authorization: `Bearer ${token}` },
-        cache: "no-store",
-      }
+      `https://sheets.googleapis.com/v4/spreadsheets/${safeId}/values/${encodedRange}?${params.toString()}`,
+      { headers, cache: "no-store" }
     );
 
     if (!res.ok) {
