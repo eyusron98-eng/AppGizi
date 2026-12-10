@@ -961,60 +961,82 @@ export default function DriveSyncPage() {
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2 text-sm font-bold text-[#14211b]">
             <FolderOpen className="h-4.5 w-4.5 text-emerald-700" />
-            Sumber Folder Menu Dapur (Google Drive Terhubung)
+            {userRole === "ADMIN_PUSAT" ? (
+              <span>Sumber Folder Menu Dapur (Google Drive Terhubung)</span>
+            ) : (
+              <span>
+                Menu Dapur Google Drive{" "}
+                {folders[0]?.matchedKitchen && (
+                  <span className="ml-1.5 rounded-lg bg-emerald-50 border border-emerald-200 px-2.5 py-0.5 text-xs font-semibold text-emerald-900">
+                    {folders[0].matchedKitchen.name} ({folders[0].matchedKitchen.code})
+                  </span>
+                )}
+              </span>
+            )}
           </div>
-          <div className="flex items-center gap-2 text-xs">
-            <span className="text-[#52635b]">Root ID:</span>
-            <input
-              type="text"
-              value={rootFolderId}
-              onChange={(e) => setRootFolderId(e.target.value)}
-              className="rounded-lg border border-[#dfe5de] bg-[#f9faf8] px-2.5 py-1 font-num text-[11px] w-60"
-            />
-          </div>
-        </div>
-
-        {/* Kitchen Folder Pills */}
-        <div>
-          <div className="text-xs font-semibold text-[#52635b] mb-2">1. Pilih Folder Dapur:</div>
-          {loadingFolders ? (
-            <div className="text-xs text-[#52635b] flex items-center gap-2">
-              <RefreshCw className="h-3.5 w-3.5 animate-spin" /> Memuat daftar folder dapur dari Google Drive...
-            </div>
-          ) : (
-            <div className="flex flex-wrap gap-2">
-              {folders.map((f) => (
-                <button
-                  key={f.id}
-                  type="button"
-                  onClick={() => setSelectedFolderId(f.id)}
-                  className={`rounded-xl border px-3.5 py-2 text-xs font-semibold transition-colors cursor-pointer ${
-                    selectedFolderId === f.id
-                      ? "border-emerald-700 bg-[#0f5132] text-white"
-                      : "border-[#dfe5de] bg-[#f9faf8] text-[#14211b] hover:bg-emerald-50"
-                  }`}
-                >
-                  {f.name}
-                  {f.matchedKitchen && (
-                    <span
-                      className={`ml-2 rounded px-1.5 py-0.5 text-[10px] font-num ${
-                        selectedFolderId === f.id ? "bg-white/20 text-white" : "bg-emerald-100 text-emerald-900"
-                      }`}
-                    >
-                      {f.matchedKitchen.code}
-                    </span>
-                  )}
-                </button>
-              ))}
+          {userRole === "ADMIN_PUSAT" && (
+            <div className="flex items-center gap-2 text-xs">
+              <span className="text-[#52635b]">Root ID:</span>
+              <input
+                type="text"
+                value={rootFolderId}
+                onChange={(e) => setRootFolderId(e.target.value)}
+                className="rounded-lg border border-[#dfe5de] bg-[#f9faf8] px-2.5 py-1 font-num text-[11px] w-60"
+              />
             </div>
           )}
         </div>
+
+        {/* Kitchen Folder Pills — hanya tampil untuk Admin Pusat atau jika ada >1 folder dapur */}
+        {(userRole === "ADMIN_PUSAT" || folders.length > 1) && (
+          <div>
+            <div className="text-xs font-semibold text-[#52635b] mb-2">1. Pilih Folder Dapur:</div>
+            {loadingFolders ? (
+              <div className="text-xs text-[#52635b] flex items-center gap-2">
+                <RefreshCw className="h-3.5 w-3.5 animate-spin" /> Memuat daftar folder dapur dari Google Drive...
+              </div>
+            ) : (
+              <div className="flex flex-wrap gap-2">
+                {folders.map((f) => (
+                  <button
+                    key={f.id}
+                    type="button"
+                    onClick={() => setSelectedFolderId(f.id)}
+                    className={`rounded-xl border px-3.5 py-2 text-xs font-semibold transition-colors cursor-pointer ${
+                      selectedFolderId === f.id
+                        ? "border-emerald-700 bg-[#0f5132] text-white"
+                        : "border-[#dfe5de] bg-[#f9faf8] text-[#14211b] hover:bg-emerald-50"
+                    }`}
+                  >
+                    {f.name}
+                    {f.matchedKitchen && (
+                      <span
+                        className={`ml-2 rounded px-1.5 py-0.5 text-[10px] font-num ${
+                          selectedFolderId === f.id ? "bg-white/20 text-white" : "bg-emerald-100 text-emerald-900"
+                        }`}
+                      >
+                        {f.matchedKitchen.code}
+                      </span>
+                    )}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Loading indicator untuk AG saat folder otomatis dimuat */}
+        {userRole !== "ADMIN_PUSAT" && loadingFolders && (
+          <div className="text-xs text-[#52635b] flex items-center gap-2">
+            <RefreshCw className="h-3.5 w-3.5 animate-spin text-emerald-700" /> Menghubungkan ke folder menu dapur Anda di Google Drive...
+          </div>
+        )}
 
         {/* Spreadsheet Dropdown + Daily Tab Pills */}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 pt-1">
           <div className="lg:col-span-5">
             <label className="block text-xs font-semibold text-[#52635b] mb-1.5">
-              2. Pilih Spreadsheet Periode Menu ({spreadsheets.length} file):
+              {userRole === "ADMIN_PUSAT" || folders.length > 1 ? "2." : "1."} Pilih Periode Menu ({spreadsheets.length} file):
             </label>
             <select
               id="select-drive-spreadsheet"
@@ -1023,7 +1045,7 @@ export default function DriveSyncPage() {
               onChange={(e) => setSelectedSpreadsheetId(e.target.value)}
               className="w-full rounded-xl border border-[#dfe5de] bg-[#f9faf8] px-3 py-2 text-sm font-semibold"
             >
-              {loadingFiles && <option value="">Memuat daftar spreadsheet...</option>}
+              {loadingFiles && <option value="">Memuat daftar periode menu...</option>}
               {spreadsheets.map((s) => (
                 <option key={s.id} value={s.id}>
                   {s.name}
@@ -1034,7 +1056,9 @@ export default function DriveSyncPage() {
 
           <div className="lg:col-span-7">
             <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-semibold text-[#52635b] mb-1.5">
-              <span>3. Pilih Tab Tanggal Harian (Konfirmasi per Hari):</span>
+              <span>
+                {userRole === "ADMIN_PUSAT" || folders.length > 1 ? "3." : "2."} Pilih Tanggal Harian (Konfirmasi per Hari):
+              </span>
               {dailyTabs.length > 0 && (
                 <span className="rounded-full bg-emerald-50 border border-emerald-200 px-2.5 py-0.5 text-[11px] font-num font-bold text-emerald-900">
                   {confirmedDailyCount} / {dailyTabs.length} hari terkonfirmasi
@@ -1651,18 +1675,24 @@ export default function DriveSyncPage() {
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
               <div>
                 <label className="block font-semibold text-[#52635b] mb-1">Dapur / SPPG Tujuan</label>
-                <select
-                  id="select-confirm-kitchen"
-                  value={kitchenId}
-                  onChange={(e) => setKitchenId(e.target.value)}
-                  className="w-full rounded-xl border border-[#dfe5de] bg-[#f9faf8] px-3 py-2 text-xs font-semibold"
-                >
-                  {kitchens.map((k) => (
-                    <option key={k.id} value={k.id}>
-                      {k.sppgName} — {k.name}
-                    </option>
-                  ))}
-                </select>
+                {userRole !== "ADMIN_PUSAT" && kitchens.length === 1 ? (
+                  <div className="w-full rounded-xl border border-emerald-200 bg-emerald-50/60 px-3 py-2 text-xs font-bold text-emerald-950 truncate">
+                    {kitchens[0].sppgName} — {kitchens[0].name}
+                  </div>
+                ) : (
+                  <select
+                    id="select-confirm-kitchen"
+                    value={kitchenId}
+                    onChange={(e) => setKitchenId(e.target.value)}
+                    className="w-full rounded-xl border border-[#dfe5de] bg-[#f9faf8] px-3 py-2 text-xs font-semibold"
+                  >
+                    {kitchens.map((k) => (
+                      <option key={k.id} value={k.id}>
+                        {k.sppgName} — {k.name}
+                      </option>
+                    ))}
+                  </select>
+                )}
               </div>
               <div>
                 <label className="block font-semibold text-[#52635b] mb-1">Tanggal Produksi</label>

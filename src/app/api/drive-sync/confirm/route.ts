@@ -62,6 +62,17 @@ export async function POST(request: Request) {
     }
 
     const d = parsed.data;
+    const kitchen = await prisma.kitchen.findUnique({ where: { id: d.kitchenId } });
+    if (!kitchen) {
+      return NextResponse.json({ error: "Dapur tidak ditemukan" }, { status: 404 });
+    }
+    if (user.role !== "ADMIN_PUSAT" && user.sppgId && kitchen.sppgId !== user.sppgId) {
+      return NextResponse.json(
+        { error: "Anda hanya dapat mengonfirmasi menu untuk dapur SPPG Anda sendiri" },
+        { status: 403 }
+      );
+    }
+
     const foodIds = [...new Set(d.items.map((i) => i.foodItemId))];
     const [foods, tgBesar, tgKecil] = await Promise.all([
       prisma.foodItem.findMany({ where: { id: { in: foodIds } } }),
