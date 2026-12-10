@@ -4,19 +4,10 @@ import React, { useState } from "react";
 import { useRouter } from "next/navigation";
 import { ShieldCheck, Lock, Mail, ArrowRight, CheckCircle2 } from "lucide-react";
 
-const DEMO_ACCOUNTS = [
-  { label: "Admin Pusat", email: "admin@appgizi.id", desc: "Akses 4 SPPG & Master" },
-  { label: "Kepala SPPG", email: "kepala.cipaku@appgizi.id", desc: "SPPG Cipaku 2" },
-  { label: "Ahli Gizi (AG)", email: "ag.cipaku@appgizi.id", desc: "Konfirmasi Menu Cipaku 2" },
-  { label: "Ahli Gizi (AG)", email: "ag.mekarsari@appgizi.id", desc: "Konfirmasi Menu Mekarsari" },
-  { label: "Operator Dapur", email: "dapur.cipaku@appgizi.id", desc: "Dapur Cipaku 2" },
-  { label: "Auditor", email: "auditor@appgizi.id", desc: "Read-only Laporan" },
-];
-
 export default function LoginPage() {
   const router = useRouter();
-  const [email, setEmail] = useState("admin@appgizi.id");
-  const [password, setPassword] = useState("password123");
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
 
@@ -155,32 +146,9 @@ export default function LoginPage() {
             </button>
           </form>
 
-          {/* Quick Role Switcher for Testing */}
-          <div className="mt-7 pt-6 border-t border-[#dfe5de]">
-            <div className="text-xs font-semibold text-[#52635b] mb-2.5">
-              Akun Demo Uji Coba (Kata sandi: <span className="font-num text-[#14211b]">password123</span>)
-            </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-              {DEMO_ACCOUNTS.map((acc) => (
-                <button
-                  key={acc.email}
-                  type="button"
-                  onClick={() => {
-                    setEmail(acc.email);
-                    setPassword("password123");
-                  }}
-                  className={`text-left rounded-xl border px-3 py-2 transition-colors cursor-pointer ${
-                    email === acc.email
-                      ? "border-emerald-700 bg-emerald-50/70"
-                      : "border-[#dfe5de] hover:bg-[#f7f8f5]"
-                  }`}
-                >
-                  <div className="text-xs font-bold text-[#14211b]">{acc.label}</div>
-                  <div className="text-[11px] text-[#52635b] truncate">{acc.desc}</div>
-                </button>
-              ))}
-            </div>
-          </div>
+          <p className="mt-6 pt-5 border-t border-[#dfe5de] text-center text-xs text-[#52635b]">
+            Belum memiliki akun atau lupa kata sandi? Hubungi <strong>Admin Pusat SPPG</strong>.
+          </p>
         </div>
       </div>
     </div>
