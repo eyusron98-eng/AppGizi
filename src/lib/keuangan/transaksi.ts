@@ -4,6 +4,7 @@ import { fromFinRole, hashPassword, toFinRole, verifyPassword } from "@/lib/auth
 import type { FinActor, FinParams, FinResult } from "./context";
 import {
   getUserDisplayMaps,
+  kunciRuangNomor,
   listDapurRows,
   logFinActivity,
   NoBuktiBentrok,
@@ -975,6 +976,9 @@ export async function addUser(me: FinActor, p: FinParams): Promise<FinResult> {
   return { ok: true, data: { id: legacyUserId } };
 }
 
+const RUANG_ADMIN = "fin:admin-aktif";
+class AdminTerakhir extends Error {}
+
 export async function updateUser(me: FinActor, p: FinParams): Promise<FinResult> {
   if (me.role !== "admin") return { ok: false, error: "Hanya admin" };
   const targetId = String(p.id || "");
@@ -1010,7 +1014,33 @@ export async function updateUser(me: FinActor, p: FinParams): Promise<FinResult>
   }
   if (p.aktif) data.isActive = String(p.aktif).toUpperCase() !== "TIDAK";
 
-  await prisma.user.update({ where: { id: target.id }, data });
+  // Temuan 23: jangan biarkan admin aktif terakhir dinonaktifkan atau diturunkan perannya,
+  // dan admin tidak boleh mencabut akses dirinya sendiri.
+  const tetapAdminAktif =
+    (data.role === undefined ? target.role : data.role) === "ADMIN_PUSAT" &&
+    (data.isActive === undefined ? target.isActive : data.isActive) === true;
+  const kehilanganAdmin = target.role === "ADMIN_PUSAT" && target.isActive && !tetapAdminAktif;
+  if (kehilanganAdmin && (target.id === me.prismaUserId || target.legacyUserId === me.id)) {
+    return { ok: false, error: "Tidak bisa menonaktifkan atau menurunkan peran akun sendiri" };
+  }
+
+  try {
+    await prisma.$transaction(async (tx) => {
+      if (kehilanganAdmin) {
+        await kunciRuangNomor(tx, RUANG_ADMIN);
+        const adminLain = await tx.user.count({
+          where: { role: "ADMIN_PUSAT", isActive: true, NOT: { id: target.id } },
+        });
+        if (adminLain < 1) throw new AdminTerakhir();
+      }
+      await tx.user.update({ where: { id: target.id }, data });
+    });
+  } catch (e) {
+    if (e instanceof AdminTerakhir) {
+      return { ok: false, error: "Tidak bisa menonaktifkan atau menurunkan admin aktif terakhir" };
+    }
+    throw e;
+  }
   await logFinActivity(me.id, "updateUser", targetId);
   return { ok: true };
 }
@@ -1028,14 +1058,23 @@ export async function deleteUser(me: FinActor, p: FinParams): Promise<FinResult>
   });
   if (!target) return { ok: false, error: "User tidak ditemukan" };
 
-  if (target.role === "ADMIN_PUSAT") {
-    const adminCount = await prisma.user.count({
-      where: { role: "ADMIN_PUSAT", isActive: true },
+  // Temuan 23: hitung admin lain di bawah kunci, agar dua penghapusan bersamaan
+  // tidak menghabiskan semua admin aktif.
+  try {
+    await prisma.$transaction(async (tx) => {
+      if (target.role === "ADMIN_PUSAT" && target.isActive) {
+        await kunciRuangNomor(tx, RUANG_ADMIN);
+        const adminLain = await tx.user.count({
+          where: { role: "ADMIN_PUSAT", isActive: true, NOT: { id: target.id } },
+        });
+        if (adminLain < 1) throw new AdminTerakhir();
+      }
+      await tx.user.delete({ where: { id: target.id } });
     });
-    if (adminCount <= 1) return { ok: false, error: "Tidak bisa hapus admin terakhir" };
+  } catch (e) {
+    if (e instanceof AdminTerakhir) return { ok: false, error: "Tidak bisa hapus admin terakhir" };
+    throw e;
   }
-
-  await prisma.user.delete({ where: { id: target.id } });
   await logFinActivity(me.id, "deleteUser", targetId);
   return { ok: true };
 }
