@@ -1,6 +1,6 @@
 import { prisma } from "@/lib/prisma";
 import type { FinActor, FinParams, FinResult } from "./context";
-import { listDapurRows, logFinActivity } from "./context";
+import { kunciRuangNomor, listDapurRows, logFinActivity, ruangDapur } from "./context";
 import {
   bacaRincian,
   idUnik,
@@ -333,19 +333,29 @@ export async function addPeriode(me: FinActor, p: FinParams): Promise<FinResult>
     return { ok: false, error: "Tanggal mulai harus sebelum tanggal akhir" };
   }
 
-  const existing = await readAllPeriodeDb(dapurId);
-  if (existing.some((r) => r.status === "AKTIF")) {
-    return { ok: false, error: "Masih ada periode AKTIF. Tutup periode sebelumnya dulu." };
-  }
-  for (const r of existing) {
-    if (!(tanggalAkhir < r.tanggal_mulai || tanggalMulai > r.tanggal_akhir)) {
-      return { ok: false, error: `Rentang tanggal overlap dengan Periode ${r.periode_no}` };
-    }
+  const saldoVA = Number(p.saldoVA) || 0;
+  const saldoPetty = Number(p.saldoPettyAwal) || 0;
+  if (!Number.isFinite(saldoVA) || saldoVA < 0 || !Number.isFinite(saldoPetty) || saldoPetty < 0) {
+    return { ok: false, error: "Saldo awal tidak valid" };
   }
 
-  const nextNo = existing.reduce((m, r) => Math.max(m, r.periode_no), 0) + 1;
   const id = idUnik("PR");
-  await prisma.finPeriode.create({
+  let nextNo = 0;
+  // Dibaca ulang dan ditulis di bawah kunci dapur: dua permintaan bersamaan tidak
+  // bisa sama-sama membuka periode AKTIF dengan nomor yang sama (temuan 28).
+  const gagal = await prisma.$transaction(async (db) => {
+    await kunciRuangNomor(db, ruangDapur(dapurId));
+    const existing = (await db.finPeriode.findMany({ where: { dapurId } })).map(mapPeriode);
+    if (existing.some((r) => r.status === "AKTIF")) {
+      return "Masih ada periode AKTIF. Tutup periode sebelumnya dulu.";
+    }
+    for (const r of existing) {
+      if (!(tanggalAkhir < r.tanggal_mulai || tanggalMulai > r.tanggal_akhir)) {
+        return `Rentang tanggal overlap dengan Periode ${r.periode_no}`;
+      }
+    }
+    nextNo = existing.reduce((m, r) => Math.max(m, r.periode_no), 0) + 1;
+    await db.finPeriode.create({
     data: {
       id,
       dapurId,
@@ -353,13 +363,16 @@ export async function addPeriode(me: FinActor, p: FinParams): Promise<FinResult>
       tanggalMulai,
       tanggalAkhir,
       penerima: Math.round(Number(p.penerima) || 0),
-      saldoVaAwal: Number(p.saldoVA) || 0,
-      saldoPettyAwal: Number(p.saldoPettyAwal) || 0,
+      saldoVaAwal: saldoVA,
+      saldoPettyAwal: saldoPetty,
       status: "AKTIF",
       createdAt: nowTimestamp(),
       createdBy: me.id,
     },
+    });
+    return "";
   });
+  if (gagal) return { ok: false, error: gagal };
   await logFinActivity(me.id, "addPeriode", id);
   return { ok: true, data: { id, periode_no: nextNo } };
 }
@@ -379,11 +392,36 @@ export async function updatePeriode(me: FinActor, p: FinParams): Promise<FinResu
   if (tMulai >= tAkhir) {
     return { ok: false, error: "Tanggal mulai harus sebelum tanggal akhir" };
   }
+  if (tMulai !== cur.tanggalMulai || tAkhir !== cur.tanggalAkhir) {
+    // Rentang baru tidak boleh menimpa periode lain dapur ini (temuan 24)...
+    const lain = await prisma.finPeriode.findMany({
+      where: { dapurId: cur.dapurId, NOT: { id } },
+    });
+    const tabrak = lain.find((r) => !(tAkhir < r.tanggalMulai || tMulai > r.tanggalAkhir));
+    if (tabrak) {
+      return { ok: false, error: `Rentang tanggal overlap dengan Periode ${tabrak.periodeNo}` };
+    }
+    // ...dan tidak boleh mengeluarkan catatan yang sudah ada di periode ini (temuan 33).
+    const diLuar = { periodeId: id, OR: [{ tanggal: { lt: tMulai } }, { tanggal: { gt: tAkhir } }] };
+    const [nTx, nVa, nPetty, nPg] = await Promise.all([
+      prisma.finTransaksi.count({ where: diLuar }),
+      prisma.finVATopup.count({ where: diLuar }),
+      prisma.finPettyTopup.count({ where: diLuar }),
+      prisma.finPengajuan.count({ where: diLuar }),
+    ]);
+    const n = nTx + nVa + nPetty + nPg;
+    if (n > 0) {
+      return {
+        ok: false,
+        error: `Ada ${n} catatan (transaksi/top-up/pengajuan) bertanggal di luar rentang baru. Rentang periode harus tetap mencakupnya.`,
+      };
+    }
+  }
 
   const saldoLama = cur.saldoVaAwal;
   const saldoBaru =
     p.saldoVA !== undefined && p.saldoVA !== "" ? Number(p.saldoVA) : saldoLama;
-  if (Number.isNaN(saldoBaru) || saldoBaru < 0) {
+  if (!Number.isFinite(saldoBaru) || saldoBaru < 0) {
     return { ok: false, error: "Saldo awal VA tidak valid" };
   }
   const saldoBerubah = saldoBaru !== saldoLama;
@@ -453,6 +491,19 @@ export async function deletePeriode(me: FinActor, p: FinParams): Promise<FinResu
   const cur = await prisma.finPeriode.findUnique({ where: { id } });
   if (!cur) return { ok: false, error: "Periode tidak ditemukan" };
 
+  // Pengajuan menyimpan id transaksi hasil realisasi. Menghapus transaksinya saja akan
+  // meninggalkan baris TEREALISASI yang menunjuk ke transaksi yang sudah tidak ada (temuan 26).
+  const [nPg, nItem] = await Promise.all([
+    prisma.finPengajuan.count({ where: { periodeId: id } }),
+    prisma.finPengajuanItem.count({ where: { periodeId: id } }),
+  ]);
+  if (nPg + nItem > 0) {
+    return {
+      ok: false,
+      error: `Periode ini punya ${nPg} pengajuan (${nItem} baris). Periode yang sudah dipakai pengajuan tidak bisa dihapus.`,
+    };
+  }
+
   const [txDel, vaDel, pettyDel] = await prisma.$transaction([
     prisma.finTransaksi.deleteMany({ where: { periodeId: id } }),
     prisma.finVATopup.deleteMany({ where: { periodeId: id } }),
@@ -505,22 +556,28 @@ export async function addPettyTopup(me: FinActor, p: FinParams): Promise<FinResu
   if (me.role !== "akuntan") return { ok: false, error: "Hanya akuntan" };
   const dapurId = me.dapur;
   const tanggal = String(p.tanggal || "").substring(0, 10);
-  const jumlah = Number(p.jumlah) || 0;
-  if (!dapurId || !tanggal || !jumlah) return { ok: false, error: "Field wajib kosong" };
+  const jumlah = Number(p.jumlah);
+  if (!dapurId || !tanggal || !p.jumlah) return { ok: false, error: "Field wajib kosong" };
+  if (!Number.isFinite(jumlah) || jumlah <= 0) {
+    return { ok: false, error: "Jumlah top-up harus angka lebih dari 0" };
+  }
 
   const periode = await findPeriodeCoveringDateDb(dapurId, tanggal);
   if (!periode) return { ok: false, error: "Tanggal di luar periode aktif" };
 
-  const va = await computeVADb(dapurId, periode);
-  if (jumlah > va.sisaVA) {
-    return {
-      ok: false,
-      error: `Saldo VA tidak cukup. Sisa VA: ${rupiah(va.sisaVA)}`,
-    };
-  }
-
   const id = idUnik("PT");
-  await prisma.finPettyTopup.create({
+  // Cek saldo dan simpan di bawah kunci dapur, supaya dua top-up bersamaan tidak
+  // sama-sama lolos dari saldo yang sama (temuan 34). Saldo dihitung setelah
+  // dikurangi pengajuan yang sudah disetujui tapi belum dibayar (temuan 29).
+  const gagal = await prisma.$transaction(async (db) => {
+    await kunciRuangNomor(db, ruangDapur(dapurId));
+    const va = await computeVADb(dapurId, periode);
+    if (jumlah > va.tersedia) {
+      return va.tersedia < va.sisaVA
+        ? `Saldo VA tidak cukup. Sisa VA ${rupiah(va.sisaVA)}, tetapi ${rupiah(va.sisaVA - va.tersedia)} sudah terikat pengajuan yang disetujui. Yang bisa dipindah: ${rupiah(Math.max(0, va.tersedia))}.`
+        : `Saldo VA tidak cukup. Sisa VA: ${rupiah(va.sisaVA)}`;
+    }
+    await db.finPettyTopup.create({
     data: {
       id,
       dapurId,
@@ -531,7 +588,10 @@ export async function addPettyTopup(me: FinActor, p: FinParams): Promise<FinResu
       createdAt: nowTimestamp(),
       createdBy: me.id,
     },
+    });
+    return "";
   });
+  if (gagal) return { ok: false, error: gagal };
   await logFinActivity(me.id, "addPettyTopup", id);
   return { ok: true, data: { id, periode_id: periode.id } };
 }
@@ -566,8 +626,11 @@ export async function addVATopup(me: FinActor, p: FinParams): Promise<FinResult>
   if (me.role !== "akuntan") return { ok: false, error: "Hanya akuntan" };
   const dapurId = me.dapur;
   const tanggal = String(p.tanggal || "").substring(0, 10);
-  const jumlah = Number(p.jumlah) || 0;
-  if (!dapurId || !tanggal || !jumlah) return { ok: false, error: "Field wajib kosong" };
+  const jumlah = Number(p.jumlah);
+  if (!dapurId || !tanggal || !p.jumlah) return { ok: false, error: "Field wajib kosong" };
+  if (!Number.isFinite(jumlah) || jumlah <= 0) {
+    return { ok: false, error: "Jumlah top-up harus angka lebih dari 0" };
+  }
 
   const periode = await findPeriodeCoveringDateDb(dapurId, tanggal);
   if (!periode) return { ok: false, error: "Tanggal di luar periode aktif" };
@@ -709,12 +772,25 @@ export async function deleteDapur(me: FinActor, p: FinParams): Promise<FinResult
   const cur = await prisma.sppg.findUnique({ where: { finDapurId: id } });
   if (!cur) return { ok: false, error: "Dapur tidak ditemukan" };
 
-  const [userCount, txCount] = await Promise.all([
+  const [userCount, txCount, ...keuLain] = await Promise.all([
     prisma.user.count({ where: { sppgId: cur.id } }),
     prisma.finTransaksi.count({ where: { dapurId: id } }),
+    prisma.finPeriode.count({ where: { dapurId: id } }),
+    prisma.finVATopup.count({ where: { dapurId: id } }),
+    prisma.finPettyTopup.count({ where: { dapurId: id } }),
+    prisma.finPengajuan.count({ where: { dapurId: id } }),
+    prisma.finKwitansiHarian.count({ where: { dapurId: id } }),
   ]);
   if (userCount > 0) return { ok: false, error: "Masih ada user di dapur ini. Pindahkan dulu." };
   if (txCount > 0) return { ok: false, error: "Masih ada transaksi di dapur ini. Tidak bisa hapus." };
+  // Id dapur bisa dipakai ulang oleh addDapur; jangan tinggalkan periode, top-up,
+  // pengajuan, atau kwitansi yang nanti terbaca sebagai milik dapur baru (temuan 30).
+  if (keuLain.some((n) => n > 0)) {
+    return {
+      ok: false,
+      error: "Dapur ini masih punya periode, top-up, pengajuan, atau kwitansi. Tidak bisa hapus.",
+    };
+  }
 
   await prisma.sppg.delete({ where: { id: cur.id } });
   await logFinActivity(me.id, "deleteDapur", id);

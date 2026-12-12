@@ -103,6 +103,22 @@ export async function updateTransaksi(me: FinActor, p: FinParams): Promise<FinRe
   if (!per || per.status.toUpperCase() !== "AKTIF") {
     return { ok: false, error: "Periode sudah ditutup, tidak bisa edit" };
   }
+  // Transaksi tetap terikat ke periodenya, jadi tanggal barunya harus di dalam periode itu (temuan 19).
+  if (p.tanggal !== undefined) {
+    const tglBaru = String(p.tanggal).substring(0, 10);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(tglBaru)) return { ok: false, error: "Tanggal tidak valid" };
+    if (tglBaru < per.tanggalMulai || tglBaru > per.tanggalAkhir) {
+      return {
+        ok: false,
+        error: `Tanggal harus di dalam Periode ${per.periodeNo} (${per.tanggalMulai} s/d ${per.tanggalAkhir})`,
+      };
+    }
+  }
+  for (const k of ["riil", "unriil"] as const) {
+    if (p[k] !== undefined && p[k] !== "" && !Number.isFinite(Number(p[k]))) {
+      return { ok: false, error: "Nominal harus berupa angka" };
+    }
+  }
 
   let noBuktiFinal = tx.noBukti;
   if (p.no_bukti !== undefined && normNB(p.no_bukti) !== normNB(tx.noBukti)) {
@@ -584,8 +600,11 @@ export async function requestTxChange(me: FinActor, p: FinParams): Promise<FinRe
     if (linked && baru.kategori !== undefined && !SUB_BHP.includes(String(baru.kategori))) {
       return { ok: false, error: `Sub-kategori harus ${SUB_BHP.join(" / ")}` };
     }
-    if (!(Number(merged.riil) > 0) || !(Number(merged.unriil) > 0)) {
-      return { ok: false, error: "Nominal harus lebih dari 0" };
+    // "Infinity" lolos dari > 0 tetapi tersimpan sebagai null di JSON (temuan 18).
+    const riilOk = Number.isFinite(Number(merged.riil)) && Number(merged.riil) > 0;
+    const unriilOk = Number.isFinite(Number(merged.unriil)) && Number(merged.unriil) > 0;
+    if (!riilOk || !unriilOk) {
+      return { ok: false, error: "Nominal harus angka lebih dari 0" };
     }
     if (!linked && merged.jenis === "Bahan Baku" && merged.unriil !== merged.riil) {
       baru.unriil = merged.riil;

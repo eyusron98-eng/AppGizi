@@ -182,6 +182,11 @@ export async function kunciRuangNomor(db: Prisma.TransactionClient, ruang: strin
   await db.$queryRaw`SELECT 1 AS ok FROM (SELECT pg_advisory_xact_lock(hashtext(${ruang}))) AS k`;
 }
 
+/** Ruang kunci per dapur untuk periode dan saldo (top-up, buka periode). */
+export function ruangDapur(dapurId: string) {
+  return `fin:dapur:${dapurId}`;
+}
+
 /**
  * Panggil di dalam transaksi tulis, tepat sebelum baris buku kas dibuat/diubah.
  * Mengunci ruang nomor bukti lalu memastikan nomor yang akan ditulis belum dipakai
