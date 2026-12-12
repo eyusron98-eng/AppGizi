@@ -54,6 +54,71 @@ import { refreshHeaderStatusDb } from "./transaksi";
 
 // ── Helpers ───────────────────────────────────────────────────
 
+/**
+ * Baris berubah di antara saat dibaca dan saat disimpan (mis. dua orang
+ * menyetujui/merealisasi bersamaan). Transaksi yang melemparnya dibatalkan
+ * seluruhnya, jadi tidak ada baris buku kas ganda yang tertinggal.
+ */
+class KonflikData extends Error {}
+const PESAN_KONFLIK =
+  "Data baris ini baru saja diubah orang lain. Muat ulang halaman, lalu ulangi.";
+
+type ItemDb = Prisma.TransactionClient | typeof prisma;
+type JejakItem = {
+  id: string;
+  status: string;
+  updatedAt: string;
+  nominal?: number;
+  penerimaId?: string;
+  noRek?: string;
+};
+
+/** Ubah satu baris hanya bila status & revisinya masih sama seperti saat dibaca. */
+async function klaimItem(
+  db: ItemDb,
+  jejak: JejakItem,
+  data: Prisma.FinPengajuanItemUpdateManyMutationInput,
+): Promise<void> {
+  const where: Prisma.FinPengajuanItemWhereInput = {
+    id: jejak.id,
+    status: jejak.status,
+    updatedAt: jejak.updatedAt,
+  };
+  if (jejak.nominal !== undefined) where.nominal = jejak.nominal;
+  if (jejak.penerimaId !== undefined) where.penerimaId = jejak.penerimaId;
+  if (jejak.noRek !== undefined) where.noRek = jejak.noRek;
+  const r = await db.finPengajuanItem.updateMany({ where, data });
+  if (r.count !== 1) throw new KonflikData(PESAN_KONFLIK);
+}
+
+function jejakDari(row: {
+  id: string;
+  status: string;
+  updatedAt: string;
+  nominal: number;
+  penerimaId: string;
+  noRek: string;
+}): JejakItem {
+  return {
+    id: row.id,
+    status: row.status,
+    updatedAt: row.updatedAt,
+    nominal: row.nominal,
+    penerimaId: row.penerimaId,
+    noRek: row.noRek,
+  };
+}
+
+async function denganKlaim(fn: () => Promise<void>): Promise<FinResult | null> {
+  try {
+    await fn();
+    return null;
+  } catch (e) {
+    if (e instanceof KonflikData) return { ok: false, error: e.message };
+    throw e;
+  }
+}
+
 function deriveHeaderStatus(items: { status: string }[]): string {
   const st = items.map((i) => i.status);
   if (st.includes("MENUNGGU_ADMIN")) return "MENUNGGU_ADMIN";
@@ -742,9 +807,8 @@ export async function updatePengajuanItem(me: FinActor, p: FinParams): Promise<F
   const wasRevisi = it.status === "REVISI";
   const nextStatus = it.status === "MENUNGGU_ADMIN" ? "MENUNGGU_ADMIN" : "DIAJUKAN";
 
-  await prisma.finPengajuanItem.update({
-    where: { id: it.id },
-    data: {
+  const gagalEdit = await denganKlaim(() =>
+    klaimItem(prisma, jejakDari(row), {
       jenis,
       kategori,
       uraian: String(p.uraian).trim(),
@@ -763,8 +827,9 @@ export async function updatePengajuanItem(me: FinActor, p: FinParams): Promise<F
       rencanaRiil,
       biayaAdmin: fee,
       updatedAt: nowTimestamp(),
-    },
-  });
+    }),
+  );
+  if (gagalEdit) return gagalEdit;
 
   await refreshHeaderStatusDb(it.pengajuan_id);
   await logFinActivity(me.id, wasRevisi ? "ajukanUlangItem" : "updatePengajuanItem", it.id);
@@ -785,15 +850,16 @@ export async function batalkanItem(me: FinActor, p: FinParams): Promise<FinResul
   }
 
   const alasan = String(p.alasan || "").trim();
-  const olehBatal = me.role === "asisten" ? "Dibatalkan asisten" : "Dibatalkan akuntan";
-  await prisma.finPengajuanItem.update({
-    where: { id: it.id },
-    data: {
+  const olehBatal =
+    me.role === "asisten" ? "Dibatalkan asisten" : "Dibatalkan akuntan";
+  const gagalBatal = await denganKlaim(() =>
+    klaimItem(prisma, jejakDari(row), {
       status: "DIBATALKAN",
       catatan: `${olehBatal}${alasan ? ": " + alasan : ""}${it.catatan ? " | " + it.catatan : ""}`,
       updatedAt: nowTimestamp(),
-    },
-  });
+    }),
+  );
+  if (gagalBatal) return gagalBatal;
   await refreshHeaderStatusDb(it.pengajuan_id);
   await logFinActivity(me.id, "batalkanItem", `${it.id} (${it.status})`);
   return { ok: true };
@@ -826,6 +892,7 @@ export async function decidePengajuan(me: FinActor, p: FinParams): Promise<FinRe
     orderBy: { urut: "asc" },
   });
   const headItems = headItemsRaw.map(mapPengajuanItem);
+  const rawById = Object.fromEntries(headItemsRaw.map((r) => [r.id, r]));
   const pending = headItems.filter((i) => i.status === "DIAJUKAN");
   if (!pending.length) {
     if (headItems.some((i) => i.status === "MENUNGGU_ADMIN")) {
@@ -997,38 +1064,44 @@ export async function decidePengajuan(me: FinActor, p: FinParams): Promise<FinRe
     }
   }
 
-  await prisma.$transaction(async (db) => {
-    if (txToCreate.length) {
-      await db.finTransaksi.createMany({ data: txToCreate });
-    }
-    for (const it of pending) {
-      const d = map[it.id];
-      const lama = String(it.catatan || "");
-      const catatanLama =
-        lama.startsWith(AWALAN_CATATAN_AKUNTAN) || /^ACC backdate Admin/i.test(lama) ? lama : "";
-      const baruRaw = String(d.catatan || "").trim();
-      const baru =
-        baruRaw && d.status === "DISETUJUI" && !/^Catatan persetujuan:/i.test(baruRaw)
-          ? `Catatan persetujuan: ${baruRaw}`
-          : baruRaw;
-      const statusAkhir = d.status === "DISETUJUI" ? "TEREALISASI" : d.status;
-      await db.finPengajuanItem.update({
-        where: { id: it.id },
-        data: {
+  const gagalPutus = await denganKlaim(() =>
+    prisma.$transaction(async (db) => {
+      if (txToCreate.length) {
+        await db.finTransaksi.createMany({ data: txToCreate });
+      }
+      for (const it of pending) {
+        const d = map[it.id];
+        const lama = String(it.catatan || "");
+        const catatanLama =
+          lama.startsWith(AWALAN_CATATAN_AKUNTAN) ||
+          /^ACC backdate Admin/i.test(lama)
+            ? lama
+            : "";
+        const baruRaw = String(d.catatan || "").trim();
+        const baru =
+          baruRaw &&
+          d.status === "DISETUJUI" &&
+          !/^Catatan persetujuan:/i.test(baruRaw)
+            ? `Catatan persetujuan: ${baruRaw}`
+            : baruRaw;
+        const statusAkhir = d.status === "DISETUJUI" ? "TEREALISASI" : d.status;
+        // Tolak bila nominal/penerima/status berubah sejak dibaca (temuan 14 & 15).
+        await klaimItem(db, jejakDari(rawById[it.id]), {
           status: statusAkhir,
           catatan: baru && catatanLama ? `${baru} | ${catatanLama}` : baru || catatanLama,
           decidedAt: now,
           decidedBy: me.id,
           ...(txByItem[it.id] ? { transaksiId: txByItem[it.id] } : {}),
           updatedAt: now,
-        },
+        });
+      }
+      await db.finPengajuan.update({
+        where: { id: head.id },
+        data: { decidedAt: now, decidedBy: me.id },
       });
-    }
-    await db.finPengajuan.update({
-      where: { id: head.id },
-      data: { decidedAt: now, decidedBy: me.id },
-    });
-  });
+    }),
+  );
+  if (gagalPutus) return gagalPutus;
 
   await refreshHeaderStatusDb(head.id);
   await logFinActivity(
@@ -1078,19 +1151,19 @@ export async function decideBackdatePengajuan(me: FinActor, p: FinParams): Promi
   const now = nowTimestamp();
   if (st === "DISETUJUI") {
     const infoAcc = `ACC backdate Admin (${me.nama || me.id})${catatan ? ": " + catatan : ""}`;
-    await prisma.$transaction(
-      pending.map((it) => {
-        const lama = it.catatan.trim();
-        return prisma.finPengajuanItem.update({
-          where: { id: it.id },
-          data: {
+    const gagalAcc = await denganKlaim(() =>
+      prisma.$transaction(async (db) => {
+        for (const it of pending) {
+          const lama = it.catatan.trim();
+          await klaimItem(db, jejakDari(it), {
             status: "DIAJUKAN",
             catatan: lama ? `${lama} | ${infoAcc}` : infoAcc,
             updatedAt: now,
-          },
-        });
-      })
+          });
+        }
+      }),
     );
+    if (gagalAcc) return gagalAcc;
     await refreshHeaderStatusDb(head.id);
     await logFinActivity(
       me.id,
@@ -1101,25 +1174,25 @@ export async function decideBackdatePengajuan(me: FinActor, p: FinParams): Promi
   }
 
   const infoTolak = `Backdate ditolak Admin (${me.nama || me.id}): ${catatan}`;
-  await prisma.$transaction([
-    ...pending.map((it) => {
-      const lama = it.catatan.trim();
-      return prisma.finPengajuanItem.update({
-        where: { id: it.id },
-        data: {
+  const gagalTolak = await denganKlaim(() =>
+    prisma.$transaction(async (db) => {
+      for (const it of pending) {
+        const lama = it.catatan.trim();
+        await klaimItem(db, jejakDari(it), {
           status: "DITOLAK",
           catatan: lama ? `${infoTolak} | ${lama}` : infoTolak,
           decidedAt: now,
           decidedBy: me.id,
           updatedAt: now,
-        },
+        });
+      }
+      await db.finPengajuan.update({
+        where: { id: head.id },
+        data: { decidedAt: now, decidedBy: me.id },
       });
     }),
-    prisma.finPengajuan.update({
-      where: { id: head.id },
-      data: { decidedAt: now, decidedBy: me.id },
-    }),
-  ]);
+  );
+  if (gagalTolak) return gagalTolak;
   await refreshHeaderStatusDb(head.id);
   await logFinActivity(
     me.id,
@@ -1279,13 +1352,17 @@ export async function realisasiItem(me: FinActor, p: FinParams): Promise<FinResu
     });
   }
 
-  await prisma.$transaction([
-    prisma.finTransaksi.createMany({ data: txRows }),
-    prisma.finPengajuanItem.update({
-      where: { id: it.id },
-      data: { status: "TEREALISASI", transaksiId: txId, updatedAt: now },
+  const gagalRealisasi = await denganKlaim(() =>
+    prisma.$transaction(async (db) => {
+      await db.finTransaksi.createMany({ data: txRows });
+      await klaimItem(db, jejakDari(row), {
+        status: "TEREALISASI",
+        transaksiId: txId,
+        updatedAt: now,
+      });
     }),
-  ]);
+  );
+  if (gagalRealisasi) return gagalRealisasi;
 
   await logFinActivity(
     me.id,
@@ -1444,6 +1521,7 @@ export async function realisasiMassal(me: FinActor, p: FinParams): Promise<FinRe
   const lewat: { id: string; dapur: string; dapur_nama: string; uraian: string; nominal: number; alasan: string }[] = [];
   const perbaiki: { it: PengajuanItemDto; txId: string }[] = [];
 
+  const rawItemById = Object.fromEntries(itemsRaw.map((r) => [r.id, r]));
   const items = itemsRaw.map(mapPengajuanItem).sort((a, b) => {
     const ha = heads[a.pengajuan_id];
     const hb = heads[b.pengajuan_id];
@@ -1780,12 +1858,12 @@ export async function realisasiMassal(me: FinActor, p: FinParams): Promise<FinRe
 
   const now = nowTimestamp();
   const txToCreate: Prisma.FinTransaksiCreateManyInput[] = [];
-  const itemUpdates: { id: string; txId: string }[] = [];
+  const itemUpdates: { jejak: JejakItem; txId: string }[] = [];
   let adminTotal = 0;
 
   for (const x of siap) {
     const txId = idUnik("TX");
-    itemUpdates.push({ id: x.it.id, txId });
+    itemUpdates.push({ jejak: jejakDari(rawItemById[x.it.id]), txId });
     txToCreate.push({
       id: txId,
       dapurId: x.dapur,
@@ -1825,18 +1903,24 @@ export async function realisasiMassal(me: FinActor, p: FinParams): Promise<FinRe
     }
   }
   for (const x of perbaiki) {
-    itemUpdates.push({ id: x.it.id, txId: x.txId });
+    itemUpdates.push({ jejak: jejakDari(rawItemById[x.it.id]), txId: x.txId });
   }
 
-  await prisma.$transaction(async (db) => {
-    if (txToCreate.length) await db.finTransaksi.createMany({ data: txToCreate });
-    for (const u of itemUpdates) {
-      await db.finPengajuanItem.update({
-        where: { id: u.id },
-        data: { status: "TEREALISASI", transaksiId: u.txId, updatedAt: now },
-      });
-    }
-  });
+  // Dua realisasi massal bersamaan: yang kedua gagal utuh, bukan mencatat ganda (temuan 9).
+  const gagalMassal = await denganKlaim(() =>
+    prisma.$transaction(async (db) => {
+      if (txToCreate.length)
+        await db.finTransaksi.createMany({ data: txToCreate });
+      for (const u of itemUpdates) {
+        await klaimItem(db, u.jejak, {
+          status: "TEREALISASI",
+          transaksiId: u.txId,
+          updatedAt: now,
+        });
+      }
+    }),
+  );
+  if (gagalMassal) return gagalMassal;
 
   const nominalTotal = siap.reduce((a, x) => a + x.it.nominal, 0);
   await logFinActivity(

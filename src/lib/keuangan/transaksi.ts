@@ -1,3 +1,4 @@
+import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { fromFinRole, hashPassword, toFinRole, verifyPassword } from "@/lib/auth";
 import type { FinActor, FinParams, FinResult } from "./context";
@@ -638,7 +639,33 @@ export async function getTxChanges(me: FinActor, p: FinParams): Promise<FinResul
   };
 }
 
-export async function decideTxChange(me: FinActor, p: FinParams): Promise<FinResult> {
+class SudahDiputuskan extends Error {}
+class TxBerubah extends Error {}
+
+async function jalankanKlaim(
+  fn: (db: Prisma.TransactionClient) => Promise<void>,
+): Promise<FinResult | null> {
+  try {
+    await prisma.$transaction(fn);
+    return null;
+  } catch (e) {
+    if (e instanceof SudahDiputuskan)
+      return { ok: false, error: "Sudah diputuskan sebelumnya" };
+    if (e instanceof TxBerubah) {
+      return {
+        ok: false,
+        error:
+          "Transaksi berubah saat diputuskan. Tolak pengajuan ini dan minta akuntan mengajukan ulang.",
+      };
+    }
+    throw e;
+  }
+}
+
+export async function decideTxChange(
+  me: FinActor,
+  p: FinParams,
+): Promise<FinResult> {
   if (me.role !== "admin") return { ok: false, error: "Hanya admin" };
   const status = String(p.status || "").toUpperCase();
   if (status !== "DISETUJUI" && status !== "DITOLAK") {
@@ -652,6 +679,16 @@ export async function decideTxChange(me: FinActor, p: FinParams): Promise<FinRes
   const req = await prisma.finPerubahanTx.findUnique({ where: { id: String(p.id || "") } });
   if (!req) return { ok: false, error: "Pengajuan perubahan tidak ditemukan" };
   if (req.status !== "MENUNGGU") return { ok: false, error: "Sudah diputuskan sebelumnya" };
+
+  // Klaim pengajuan perubahan di dalam transaksi yang sama dengan perubahan buku kas,
+  // jadi dua admin yang menekan bersamaan tidak menerapkan perubahan dua kali (temuan 22).
+  const klaimPerubahan = async (db: Prisma.TransactionClient) => {
+    const r = await db.finPerubahanTx.updateMany({
+      where: { id: req.id, status: "MENUNGGU" },
+      data: { status, decidedAt: nowTimestamp(), decidedBy: me.id, catatan },
+    });
+    if (r.count !== 1) throw new SudahDiputuskan();
+  };
 
   if (status === "DISETUJUI") {
     const txRow = await prisma.finTransaksi.findUnique({ where: { id: req.transaksiId } });
@@ -685,23 +722,64 @@ export async function decideTxChange(me: FinActor, p: FinParams): Promise<FinRes
           };
         }
       }
-      await prisma.finTransaksi.update({
-        where: { id: tx.id },
-        data: {
-          ...(dataBaru.tanggal !== undefined ? { tanggal: String(dataBaru.tanggal) } : {}),
-          ...(dataBaru.no_bukti !== undefined ? { noBukti: String(dataBaru.no_bukti) } : {}),
-          ...(dataBaru.jenis !== undefined ? { jenis: String(dataBaru.jenis) } : {}),
-          ...(dataBaru.kategori !== undefined ? { kategori: String(dataBaru.kategori) } : {}),
-          ...(dataBaru.uraian !== undefined ? { uraian: String(dataBaru.uraian) } : {}),
-          ...(dataBaru.sumber !== undefined ? { sumber: String(dataBaru.sumber) } : {}),
-          ...(dataBaru.riil !== undefined ? { riil: Number(dataBaru.riil) } : {}),
-          ...(dataBaru.unriil !== undefined ? { unriil: Number(dataBaru.unriil) } : {}),
-          ...(dataBaru.bukti_url !== undefined ? { buktiUrl: String(dataBaru.bukti_url) } : {}),
-        },
+      const gagal = await jalankanKlaim(async (db) => {
+        await klaimPerubahan(db);
+        // Transaksi bisa berubah lagi sejak dicek di atas: pastikan masih sama persis.
+        const masih = await db.finTransaksi.findUnique({
+          where: { id: tx.id },
+        });
+        const snapMasih = masih
+          ? (txSnapshot(mapTx(masih)) as Record<string, unknown>)
+          : null;
+        if (
+          !snapMasih ||
+          Object.keys(dataLama).some(
+            (k) => String(dataLama[k]) !== String(snapMasih[k]),
+          )
+        ) {
+          throw new TxBerubah();
+        }
+        await db.finTransaksi.update({
+          where: { id: tx.id },
+          data: {
+            ...(dataBaru.tanggal !== undefined
+              ? { tanggal: String(dataBaru.tanggal) }
+              : {}),
+            ...(dataBaru.no_bukti !== undefined
+              ? { noBukti: String(dataBaru.no_bukti) }
+              : {}),
+            ...(dataBaru.jenis !== undefined
+              ? { jenis: String(dataBaru.jenis) }
+              : {}),
+            ...(dataBaru.kategori !== undefined
+              ? { kategori: String(dataBaru.kategori) }
+              : {}),
+            ...(dataBaru.uraian !== undefined
+              ? { uraian: String(dataBaru.uraian) }
+              : {}),
+            ...(dataBaru.sumber !== undefined
+              ? { sumber: String(dataBaru.sumber) }
+              : {}),
+            ...(dataBaru.riil !== undefined
+              ? { riil: Number(dataBaru.riil) }
+              : {}),
+            ...(dataBaru.unriil !== undefined
+              ? { unriil: Number(dataBaru.unriil) }
+              : {}),
+            ...(dataBaru.bukti_url !== undefined
+              ? { buktiUrl: String(dataBaru.bukti_url) }
+              : {}),
+          },
+        });
       });
+      if (gagal) return gagal;
     } else {
-      await prisma.$transaction(async (db) => {
-        await db.finTransaksi.delete({ where: { id: tx.id } });
+      const gagal = await jalankanKlaim(async (db) => {
+        await klaimPerubahan(db);
+        const hapus = await db.finTransaksi.deleteMany({
+          where: { id: tx.id },
+        });
+        if (hapus.count !== 1) throw new TxBerubah();
         if (isLinkedTx(tx) && !isFeeLink(tx.pengajuan_item_id)) {
           await db.finTransaksi.deleteMany({
             where: { pengajuanItemId: BIAYA_ADMIN_PREFIX + tx.pengajuan_item_id },
@@ -717,13 +795,13 @@ export async function decideTxChange(me: FinActor, p: FinParams): Promise<FinRes
           });
         }
       });
+      if (gagal) return gagal;
     }
+  } else {
+    const gagal = await jalankanKlaim(klaimPerubahan);
+    if (gagal) return gagal;
   }
 
-  await prisma.finPerubahanTx.update({
-    where: { id: req.id },
-    data: { status, decidedAt: nowTimestamp(), decidedBy: me.id, catatan },
-  });
   await logFinActivity(me.id, "decideTxChange", `${req.id} ${status}`);
   return {
     ok: true,
