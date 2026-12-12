@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
-import { canManageFoodAndRecipes, getSessionUser } from "@/lib/auth";
+import { getSessionUser } from "@/lib/auth";
 import type { FoodCategory, FoodSource } from "@prisma/client";
 
 const VALID_CATEGORIES = new Set<string>([
@@ -18,8 +18,8 @@ const VALID_SOURCES = new Set<string>(["TKPI", "DKBM", "CUSTOM_ING", "FATSECRET"
 export async function POST(request: Request) {
   const user = await getSessionUser();
   if (!user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-  if (!canManageFoodAndRecipes(user.role)) {
-    return NextResponse.json({ error: "Akses ditolak" }, { status: 403 });
+  if (user.role !== "ADMIN_PUSAT") {
+    return NextResponse.json({ error: "Pengelolaan Database TKPI / DKBM hanya dapat dilakukan oleh Admin Pusat" }, { status: 403 });
   }
 
   try {

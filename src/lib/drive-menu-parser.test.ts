@@ -1,9 +1,12 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import {
+  classifySeasoning,
+  computeSubGroupGramsKecil,
   inferDateFromSheetAndTitle,
   isDailyMenuTab,
   isMenuPeriodSpreadsheet,
+  matchSheetIngredientToFood,
   parseKitchenMenuSheet,
   parseNum,
   type FoodCandidate,
@@ -14,6 +17,11 @@ const MOCK_FOODS: FoodCandidate[] = [
     id: "f-beras", code: "TKPI-A001", name: "Beras Putih Giling, Mentah", category: "SEREALIA", source: "TKPI",
     bddPct: 100, rawToCookedFactor: 0.45, energi: 357, protein: 8.4, lemak: 1.7, karbohidrat: 77.1, serat: 0.2,
     kalsium: 147, besi: 1.8, natrium: 27, zinc: 0.5, vitA: 0, vitC: 0,
+  },
+  {
+    id: "f-ayam-tanpa-tulang", code: "TKPI19-E001", name: "Daging Ayam Ras, Tanpa Tulang (Ayam Giling / Fillet)", category: "HEWANI_DAGING", source: "TKPI",
+    bddPct: 100, rawToCookedFactor: 1.25, energi: 150, protein: 22.5, lemak: 6, karbohidrat: 0, serat: 0,
+    kalsium: 13, besi: 1.2, natrium: 74, zinc: 1.1, vitA: 18, vitC: 0,
   },
   {
     id: "f-ayam", code: "TKPI-E002", name: "Daging Ayam Ras, Bertulang (Potong)", category: "HEWANI_DAGING", source: "TKPI",
@@ -78,7 +86,42 @@ describe("Drive Kitchen Menu Parser", () => {
     assert.equal(inferDateFromSheetAndTitle("4", "MENU 23 Nov-4 Des"), "2026-12-04");
   });
 
-  it("memparsing format asli spreadsheet dapur (Porsi Besar/Kecil, pcs->gram, serapan minyak & filter alergi)", () => {
+  it("memetakan Ayam Giling ke Daging Ayam Ras Tanpa Tulang (BDD 100%) dan memisahkan bumbu wajib (Minyak & Tepung) vs opsional", () => {
+    const m = matchSheetIngredientToFood("Ayam Giling", "gram", 60, 45, MOCK_FOODS);
+    assert.equal(m.matched?.id, "f-ayam-tanpa-tulang");
+    assert.equal(m.suggestedInputMode, "BERAT_BERSIH");
+
+    assert.deepEqual(classifySeasoning("Bumbu", "Minyak Kuncimas"), { isSeasoning: false, isMandatorySeasoning: true });
+    assert.deepEqual(classifySeasoning("Bumbu", "Tepung Maizena"), { isSeasoning: false, isMandatorySeasoning: true });
+    assert.deepEqual(classifySeasoning("Bumbu", "Bawang Putih"), { isSeasoning: true, isMandatorySeasoning: false });
+    assert.deepEqual(classifySeasoning("Bumbu", "Garam"), { isSeasoning: true, isMandatorySeasoning: false });
+  });
+
+  it("menghitung ulang gramasi Khusus Balita & Khusus SD dari total kebutuhan sheet (kasus Mekarsari 11 Des)", () => {
+    // Beras total kecil 5.9 kg untuk 278 Balita -> 5900 / 278 = 21.2g per balita
+    const berasBalita = computeSubGroupGramsKecil({
+      gramsKecilDefault: 5.1,
+      totalKecilSheet: 5.9,
+      satuanRaw: "gram",
+      unitGramsUsed: 1,
+      subGroupPortions: 278,
+      totalKecilPortions: 1110,
+    });
+    assert.equal(berasBalita, 21.2);
+
+    // Roti Burger total kecil 825.4 pcs untuk 827 SD -> ~1 pcs * 55g = 54.9g per anak SD
+    const rotiSd = computeSubGroupGramsKecil({
+      gramsKecilDefault: 38.5,
+      totalKecilSheet: 825.4,
+      satuanRaw: "pcs",
+      unitGramsUsed: 55,
+      subGroupPortions: 827,
+      totalKecilPortions: 1110,
+    });
+    assert.equal(rotiSd, 54.9);
+  });
+
+  it("memparsing format asli spreadsheet dapur (Porsi Besar/Kecil, pcs->gram, serapan minyak & tag alergi)", () => {
     const sampleRows: string[][] = [
       ["", "", "", "TANGGAL :"],
       ["", "", "", "Jenis Porsi", "Anak Sekolah", "Balita, Busui dan Bumil", "Uji Organoleptik", "Jumlah Porsi", "Harga 1 Porsi", "Maksimal", "Kebutuhan"],
@@ -108,11 +151,18 @@ describe("Drive Kitchen Menu Parser", () => {
     assert.equal(res.inferredDate, "2026-12-07");
     assert.equal(res.porsiBesar.totalPorsi, 1465);
     assert.equal(res.porsiKecil.totalPorsi, 1154);
-    assert.equal(res.ingredients.length, 4); // Beras, Ayam Potong, Tahu (pcs->50g), Minyak (25% serapan)
-    assert.equal(res.ingredients[0].matchedFoodId, "f-beras");
-    assert.equal(res.ingredients[1].suggestedInputMode, "BERAT_KOTOR"); // Ayam potong BDD 58%
-    assert.equal(res.ingredients[2].gramsBesar, 50); // 1 pcs Tahu -> 50g
-    assert.equal(res.ingredients[3].gramsBesar, 7); // 28ml * 25% = 7g serapan minyak
+    const regular = res.ingredients.filter((x) => x.allocationTag !== "KHUSUS_ALERGI");
+    const allergy = res.ingredients.filter((x) => x.allocationTag === "KHUSUS_ALERGI");
+    assert.equal(regular.length, 4); // Beras, Ayam Potong, Tahu (pcs->50g), Minyak (25% serapan)
+    assert.equal(allergy.length, 1); // Kentang Frozen ditandai KHUSUS_ALERGI
+    assert.equal(regular[0].matchedFoodId, "f-beras");
+    assert.equal(regular[0].gramsBesar, 69.3); // pakai Safety stock (69.3), bukan Prediksi (66.0)
+    assert.equal(regular[0].gramsKecil, 58.5); // pakai Safety stock (58.5), bukan Prediksi (55.7)
+    assert.equal(regular[1].suggestedInputMode, "BERAT_KOTOR"); // Ayam potong BDD 58%
+    assert.equal(regular[1].gramsBesar, 102.6); // Safety stock Ayam Potong
+    assert.equal(regular[2].gramsBesar, 50); // 1 pcs Tahu -> 50g
+    assert.equal(regular[3].gramsBesar, 7.4); // Safety stock 29.4ml * 25% = 7.4g serapan minyak
+    assert.equal(regular[3].isMandatorySeasoning, true);
   });
 
   it("memparsing format spreadsheet lama 2025 tanpa kolom Uji Organoleptik", () => {
@@ -137,5 +187,7 @@ describe("Drive Kitchen Menu Parser", () => {
     assert.equal(res.porsiKecil.totalPorsi, 643);
     assert.equal(res.porsiBesar.totalPorsi, 1178);
     assert.equal(res.ingredients.length, 2);
+    assert.equal(res.ingredients[0].gramsBesar, 79); // Safety stock
+    assert.equal(res.ingredients[0].gramsKecil, 63); // Safety stock
   });
 });

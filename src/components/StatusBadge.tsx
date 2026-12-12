@@ -49,20 +49,24 @@ export function LogStatusBadge({ status }: { status: string }) {
   );
 }
 
-export function FoodSourceBadge({ source }: { source: string }) {
+export function FoodSourceBadge({ source, year }: { source: string; year?: number | null }) {
   const styles: Record<string, string> = {
     TKPI: "bg-emerald-50 text-emerald-800 border-emerald-200",
     DKBM: "bg-teal-50 text-teal-800 border-teal-200",
     CUSTOM_ING: "bg-amber-50 text-amber-800 border-amber-200",
     FATSECRET: "bg-sky-50 text-sky-800 border-sky-200",
   };
+  const label =
+    source === "TKPI" && year
+      ? `TKPI ${year}`
+      : FOOD_SOURCE_LABELS[source] || source;
   return (
     <span
       className={`inline-flex items-center whitespace-nowrap rounded border px-1.5 py-0.5 text-[11px] font-medium ${
         styles[source] || "bg-slate-100 text-slate-700 border-slate-200"
       }`}
     >
-      {FOOD_SOURCE_LABELS[source] || source}
+      {label}
     </span>
   );
 }

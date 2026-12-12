@@ -6,6 +6,9 @@ import type { SyncEntityType } from "@/lib/excel-sync";
 export async function GET(request: Request) {
   const user = await getSessionUser();
   if (!user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  if (user.role !== "ADMIN_PUSAT") {
+    return NextResponse.json({ error: "Sinkronisasi Excel hanya dapat diakses oleh Admin Pusat" }, { status: 403 });
+  }
 
   const { searchParams } = new URL(request.url);
   const type = (searchParams.get("type") || "foods") as SyncEntityType;
@@ -45,7 +48,7 @@ export async function GET(request: Request) {
     ]);
     hdr.eachCell((c) => { c.fill = headerFill; c.font = headerFont; });
     ws.addRow([
-      "2026-12-10", "DPR-CIPAKU-2", "SD_4_6",
+      "2026-12-10", "DPR-CIPAKU-2", "PORSI_BESAR",
       "Nasi Putih, Ayam Kecap, Tempe Bacem, Sayur Sop, Pisang & Susu UHT",
       850, 845, 640.5, 24.8, 21.4, 86.2, 6.1, 245, 4.2, "Produksi sesuai jadwal",
     ]);

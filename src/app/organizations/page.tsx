@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
-import { Building2, ChefHat, Users, Plus, X, CheckCircle2, AlertCircle } from "lucide-react";
+import { Building2, ChefHat, Users, Plus, X, CheckCircle2, AlertCircle, Pencil } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
 import { ROLE_LABELS } from "@/lib/constants";
 
@@ -11,8 +11,11 @@ interface SppgItem {
   name: string;
   region: string;
   address: string;
+  phone: string | null;
+  email: string | null;
   headName: string;
   nutritionistName: string;
+  letterheadNote: string | null;
   kitchens: {
     id: string;
     code: string;
@@ -37,7 +40,7 @@ export default function OrganizationsPage() {
   const [userRole, setUserRole] = useState("");
   const [sppgs, setSppgs] = useState<SppgItem[]>([]);
   const [users, setUsers] = useState<UserItem[]>([]);
-  const [modal, setModal] = useState<"sppg" | "kitchen" | "user" | null>(null);
+  const [modal, setModal] = useState<"sppg" | "edit-sppg" | "kitchen" | "user" | null>(null);
   const [toast, setToast] = useState<{ type: "ok" | "err"; text: string } | null>(null);
 
   const [sppgForm, setSppgForm] = useState({
@@ -45,9 +48,24 @@ export default function OrganizationsPage() {
     name: "",
     region: "",
     address: "",
+    phone: "",
+    email: "",
     headName: "",
     nutritionistName: "",
-    letterheadNote: "",
+    letterheadNote: "SATUAN PELAYANAN PEMENUHAN GIZI",
+  });
+
+  const [editSppgForm, setEditSppgForm] = useState({
+    id: "",
+    code: "",
+    name: "",
+    region: "",
+    address: "",
+    phone: "",
+    email: "",
+    headName: "",
+    nutritionistName: "",
+    letterheadNote: "SATUAN PELAYANAN PEMENUHAN GIZI",
   });
 
   const [kitchenForm, setKitchenForm] = useState({
@@ -104,6 +122,22 @@ export default function OrganizationsPage() {
     };
   }, []);
 
+  function openEditSppgModal(s: SppgItem) {
+    setEditSppgForm({
+      id: s.id,
+      code: s.code,
+      name: s.name,
+      region: s.region,
+      address: s.address,
+      phone: s.phone || "",
+      email: s.email || "",
+      headName: s.headName,
+      nutritionistName: s.nutritionistName,
+      letterheadNote: s.letterheadNote || "SATUAN PELAYANAN PEMENUHAN GIZI",
+    });
+    setModal("edit-sppg");
+  }
+
   async function handleCreateSppg(e: React.FormEvent) {
     e.preventDefault();
     const res = await fetch("/api/sppg", {
@@ -117,7 +151,34 @@ export default function OrganizationsPage() {
     } else {
       setModal(null);
       setToast({ type: "ok", text: `SPPG "${d.sppg.name}" berhasil ditambahkan.` });
-      setSppgForm({ code: "", name: "", region: "", address: "", headName: "", nutritionistName: "", letterheadNote: "" });
+      setSppgForm({
+        code: "",
+        name: "",
+        region: "",
+        address: "",
+        phone: "",
+        email: "",
+        headName: "",
+        nutritionistName: "",
+        letterheadNote: "SATUAN PELAYANAN PEMENUHAN GIZI",
+      });
+      loadAll();
+    }
+  }
+
+  async function handleUpdateSppg(e: React.FormEvent) {
+    e.preventDefault();
+    const res = await fetch("/api/sppg", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(editSppgForm),
+    });
+    const d = await res.json();
+    if (!res.ok) {
+      setToast({ type: "err", text: d.error || "Gagal memperbarui Kop & Profil SPPG" });
+    } else {
+      setModal(null);
+      setToast({ type: "ok", text: `Kop surat & profil "${d.sppg.name}" berhasil diperbarui.` });
       loadAll();
     }
   }
@@ -168,7 +229,7 @@ export default function OrganizationsPage() {
   return (
     <AppShell
       title="Manajemen SPPG, Dapur & Pengguna"
-      subtitle="Hierarki organisasi multi-SPPG, kapasitas unit dapur produksi, dan kontrol hak akses (RBAC)"
+      subtitle="Hierarki organisasi multi-SPPG, kop resmi laporan MBG, kapasitas dapur produksi, dan hak akses (RBAC)"
       actions={
         isAdmin ? (
           <div className="flex items-center gap-2">
@@ -196,7 +257,7 @@ export default function OrganizationsPage() {
           </div>
         ) : (
           <span className="rounded-xl border border-[#dfe5de] bg-[#f7f8f5] px-3 py-1.5 text-xs font-medium text-[#52635b]">
-            Mode Lihat Saja • Penambahan SPPG, Dapur &amp; Pengguna khusus Admin Pusat
+            Mode Lihat Saja • Penambahan &amp; Edit Kop SPPG khusus Admin Pusat
           </span>
         )
       }
@@ -230,12 +291,30 @@ export default function OrganizationsPage() {
                     </span>
                     <h2 className="text-base font-bold text-[#14211b]">{s.name}</h2>
                   </div>
-                  <p className="text-xs text-[#52635b] mt-1">{s.address} ({s.region})</p>
+                  <p className="text-xs text-[#52635b] mt-1">{s.address}</p>
+                  {(s.phone || s.email) && (
+                    <p className="text-[11px] text-[#52635b] font-num mt-0.5">
+                      {s.phone ? `Telp. ${s.phone}` : ""}
+                      {s.phone && s.email ? " • " : ""}
+                      {s.email ? `Email: ${s.email}` : ""}
+                    </p>
+                  )}
                 </div>
               </div>
-              <div className="text-xs text-[#52635b] space-y-0.5 text-right">
-                <div>Kepala SPPG: <strong className="text-[#14211b]">{s.headName}</strong></div>
-                <div>Ahli Gizi PJ: <strong className="text-[#14211b]">{s.nutritionistName}</strong></div>
+              <div className="flex flex-col items-end gap-2">
+                <div className="text-xs text-[#52635b] space-y-0.5 text-right">
+                  <div>Kepala SPPG: <strong className="text-[#14211b]">{s.headName}</strong></div>
+                  <div>Ahli Gizi PJ: <strong className="text-[#14211b]">{s.nutritionistName}</strong></div>
+                </div>
+                {isAdmin && (
+                  <button
+                    type="button"
+                    onClick={() => openEditSppgModal(s)}
+                    className="inline-flex items-center gap-1 rounded-lg border border-amber-300 bg-amber-50 hover:bg-amber-100 px-2.5 py-1 text-[11px] font-semibold text-amber-900 cursor-pointer"
+                  >
+                    <Pencil className="h-3 w-3" /> Edit Kop &amp; Profil SPPG
+                  </button>
+                )}
               </div>
             </div>
 
@@ -312,10 +391,14 @@ export default function OrganizationsPage() {
             </div>
             <div className="grid grid-cols-2 gap-3">
               <input required placeholder="Kode (mis. SPPG-SMG-01)" value={sppgForm.code} onChange={(e) => setSppgForm({ ...sppgForm, code: e.target.value })} className="rounded-xl border border-[#dfe5de] px-3 py-2 text-sm" />
-              <input required placeholder="Wilayah (mis. Kota Semarang)" value={sppgForm.region} onChange={(e) => setSppgForm({ ...sppgForm, region: e.target.value })} className="rounded-xl border border-[#dfe5de] px-3 py-2 text-sm" />
+              <input required placeholder="Wilayah (mis. Kabupaten Bandung)" value={sppgForm.region} onChange={(e) => setSppgForm({ ...sppgForm, region: e.target.value })} className="rounded-xl border border-[#dfe5de] px-3 py-2 text-sm" />
             </div>
-            <input required placeholder="Nama SPPG" value={sppgForm.name} onChange={(e) => setSppgForm({ ...sppgForm, name: e.target.value })} className="w-full rounded-xl border border-[#dfe5de] px-3 py-2 text-sm" />
+            <input required placeholder="Nama Resmi SPPG (untuk Kop Laporan)" value={sppgForm.name} onChange={(e) => setSppgForm({ ...sppgForm, name: e.target.value })} className="w-full rounded-xl border border-[#dfe5de] px-3 py-2 text-sm" />
             <input required placeholder="Alamat Lengkap (untuk Kop Laporan)" value={sppgForm.address} onChange={(e) => setSppgForm({ ...sppgForm, address: e.target.value })} className="w-full rounded-xl border border-[#dfe5de] px-3 py-2 text-sm" />
+            <div className="grid grid-cols-2 gap-3">
+              <input placeholder="Telepon (opsional)" value={sppgForm.phone} onChange={(e) => setSppgForm({ ...sppgForm, phone: e.target.value })} className="rounded-xl border border-[#dfe5de] px-3 py-2 text-sm" />
+              <input type="email" placeholder="Email (opsional)" value={sppgForm.email} onChange={(e) => setSppgForm({ ...sppgForm, email: e.target.value })} className="rounded-xl border border-[#dfe5de] px-3 py-2 text-sm" />
+            </div>
             <div className="grid grid-cols-2 gap-3">
               <input required placeholder="Nama Kepala SPPG" value={sppgForm.headName} onChange={(e) => setSppgForm({ ...sppgForm, headName: e.target.value })} className="rounded-xl border border-[#dfe5de] px-3 py-2 text-sm" />
               <input required placeholder="Nama Ahli Gizi PJ" value={sppgForm.nutritionistName} onChange={(e) => setSppgForm({ ...sppgForm, nutritionistName: e.target.value })} className="rounded-xl border border-[#dfe5de] px-3 py-2 text-sm" />
@@ -323,6 +406,53 @@ export default function OrganizationsPage() {
             <div className="flex justify-end gap-2 pt-2">
               <button type="button" onClick={() => setModal(null)} className="rounded-xl border border-[#dfe5de] px-4 py-2 text-xs font-semibold">Batal</button>
               <button type="submit" className="rounded-xl bg-[#0f5132] px-4 py-2 text-xs font-semibold text-white cursor-pointer">Simpan SPPG</button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {modal === "edit-sppg" && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4">
+          <form onSubmit={handleUpdateSppg} className="bg-white rounded-2xl max-w-lg w-full p-6 space-y-3 shadow-xl">
+            <div className="flex justify-between items-center">
+              <h3 className="text-base font-bold">Edit Kop Surat &amp; Profil SPPG ({editSppgForm.code})</h3>
+              <button type="button" onClick={() => setModal(null)}><X className="h-5 w-5" /></button>
+            </div>
+            <div>
+              <label className="block text-[11px] font-semibold text-[#52635b] mb-1">Baris Atas Kop</label>
+              <input value={editSppgForm.letterheadNote} onChange={(e) => setEditSppgForm({ ...editSppgForm, letterheadNote: e.target.value })} className="w-full rounded-xl border border-[#dfe5de] px-3 py-2 text-xs" />
+            </div>
+            <div>
+              <label className="block text-[11px] font-semibold text-[#52635b] mb-1">Nama Resmi SPPG (Cetak Tebal di Kop)</label>
+              <input required value={editSppgForm.name} onChange={(e) => setEditSppgForm({ ...editSppgForm, name: e.target.value })} className="w-full rounded-xl border border-[#dfe5de] px-3 py-2 text-sm font-semibold" />
+            </div>
+            <div>
+              <label className="block text-[11px] font-semibold text-[#52635b] mb-1">Alamat Lengkap di Kop</label>
+              <textarea required rows={2} value={editSppgForm.address} onChange={(e) => setEditSppgForm({ ...editSppgForm, address: e.target.value })} className="w-full rounded-xl border border-[#dfe5de] px-3 py-2 text-xs" />
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="block text-[11px] font-semibold text-[#52635b] mb-1">Telepon / HP</label>
+                <input value={editSppgForm.phone} onChange={(e) => setEditSppgForm({ ...editSppgForm, phone: e.target.value })} placeholder="08..." className="w-full rounded-xl border border-[#dfe5de] px-3 py-2 text-xs" />
+              </div>
+              <div>
+                <label className="block text-[11px] font-semibold text-[#52635b] mb-1">Email Resmi</label>
+                <input type="email" value={editSppgForm.email} onChange={(e) => setEditSppgForm({ ...editSppgForm, email: e.target.value })} placeholder="sppg...@gmail.com" className="w-full rounded-xl border border-[#dfe5de] px-3 py-2 text-xs" />
+              </div>
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="block text-[11px] font-semibold text-[#52635b] mb-1">Kepala SPPG</label>
+                <input required value={editSppgForm.headName} onChange={(e) => setEditSppgForm({ ...editSppgForm, headName: e.target.value })} className="w-full rounded-xl border border-[#dfe5de] px-3 py-2 text-xs" />
+              </div>
+              <div>
+                <label className="block text-[11px] font-semibold text-[#52635b] mb-1">Ahli Gizi PJ</label>
+                <input required value={editSppgForm.nutritionistName} onChange={(e) => setEditSppgForm({ ...editSppgForm, nutritionistName: e.target.value })} className="w-full rounded-xl border border-[#dfe5de] px-3 py-2 text-xs" />
+              </div>
+            </div>
+            <div className="flex justify-end gap-2 pt-2">
+              <button type="button" onClick={() => setModal(null)} className="rounded-xl border border-[#dfe5de] px-4 py-2 text-xs font-semibold">Batal</button>
+              <button type="submit" className="rounded-xl bg-[#0f5132] px-4 py-2 text-xs font-semibold text-white cursor-pointer">Simpan Kop SPPG</button>
             </div>
           </form>
         </div>

@@ -19,6 +19,9 @@ export interface NutrientProfile {
   natrium: number; // mg
   zinc: number; // mg
   vitA: number; // mcg
+  vitB1?: number; // mg
+  vitB2?: number; // mg
+  vitB3?: number; // mg
   vitC: number; // mg
 }
 
@@ -123,6 +126,9 @@ export function emptyNutrients(): NutrientProfile {
     natrium: 0,
     zinc: 0,
     vitA: 0,
+    vitB1: 0,
+    vitB2: 0,
+    vitB3: 0,
     vitC: 0,
   };
 }
@@ -147,6 +153,9 @@ export function addNutrients(a: NutrientProfile, b: NutrientProfile): NutrientPr
     natrium: round2(a.natrium + b.natrium),
     zinc: round2(a.zinc + b.zinc),
     vitA: round2(a.vitA + b.vitA),
+    vitB1: round2((a.vitB1 ?? 0) + (b.vitB1 ?? 0)),
+    vitB2: round2((a.vitB2 ?? 0) + (b.vitB2 ?? 0)),
+    vitB3: round2((a.vitB3 ?? 0) + (b.vitB3 ?? 0)),
     vitC: round2(a.vitC + b.vitC),
   };
 }
@@ -163,6 +172,9 @@ export function scaleNutrients(n: NutrientProfile, factor: number): NutrientProf
     natrium: round2(n.natrium * factor),
     zinc: round2(n.zinc * factor),
     vitA: round2(n.vitA * factor),
+    vitB1: round2((n.vitB1 ?? 0) * factor),
+    vitB2: round2((n.vitB2 ?? 0) * factor),
+    vitB3: round2((n.vitB3 ?? 0) * factor),
     vitC: round2(n.vitC * factor),
   };
 }
@@ -220,7 +232,7 @@ export function computeEffectiveGrams(input: CalculationIngredientInput): {
   }
 }
 
-const SMALL_PORTION_CODES = new Set(["BALITA", "PAUD_TK", "SD_1_3"]);
+const SMALL_PORTION_CODES = new Set(["PORSI_KECIL", "BALITA", "PAUD_TK", "SD_1_3"]);
 
 /**
  * Mengembalikan rentang persentase kecukupan gizi 1× makan MBG sesuai Juknis BGN:
@@ -437,6 +449,9 @@ export function calculateMenuNutrition(params: {
       natrium: round2((batchEffectiveGrams / 100) * ing.food.natrium),
       zinc: round2((batchEffectiveGrams / 100) * ing.food.zinc),
       vitA: round2((batchEffectiveGrams / 100) * ing.food.vitA),
+      vitB1: round2((batchEffectiveGrams / 100) * (ing.food.vitB1 ?? 0)),
+      vitB2: round2((batchEffectiveGrams / 100) * (ing.food.vitB2 ?? 0)),
+      vitB3: round2((batchEffectiveGrams / 100) * (ing.food.vitB3 ?? 0)),
       vitC: round2((batchEffectiveGrams / 100) * ing.food.vitC),
     };
 

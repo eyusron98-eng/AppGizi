@@ -6,6 +6,9 @@ import { autoMapHeaders, extractCellText, type SyncEntityType } from "@/lib/exce
 export async function POST(request: Request) {
   const user = await getSessionUser();
   if (!user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  if (user.role !== "ADMIN_PUSAT") {
+    return NextResponse.json({ error: "Sinkronisasi Excel hanya dapat diakses oleh Admin Pusat" }, { status: 403 });
+  }
 
   try {
     const formData = await request.formData();

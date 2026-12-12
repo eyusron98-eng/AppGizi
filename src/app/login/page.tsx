@@ -4,14 +4,6 @@ import React, { useState } from "react";
 import { useRouter } from "next/navigation";
 import { ShieldCheck, Lock, User, ArrowRight, CheckCircle2 } from "lucide-react";
 
-const DEMO_ACCOUNTS = [
-  { label: "Admin Pusat", identifier: "admin@appgizi.id", desc: "Gizi + Keuangan + Mode Uji" },
-  { label: "PIC Dapur", identifier: "pic.cipaku@appgizi.id", desc: "Gizi + Keuangan Cipaku 02" },
-  { label: "Ahli Gizi (AG)", identifier: "ag.cipaku@appgizi.id", desc: "Khusus Modul Gizi" },
-  { label: "Operator Dapur", identifier: "dapur.cipaku@appgizi.id", desc: "Khusus Pencatatan Dapur" },
-  { label: "Auditor", identifier: "auditor@appgizi.id", desc: "Read-only Gizi & Keuangan" },
-];
-
 export default function LoginPage() {
   const router = useRouter();
   const [identifier, setIdentifier] = useState("");
@@ -156,32 +148,9 @@ export default function LoginPage() {
             </button>
           </form>
 
-          {/* Quick Role Switcher for Testing */}
-          <div className="mt-7 pt-6 border-t border-[#dfe5de]">
-            <div className="text-xs font-semibold text-[#52635b] mb-2">
-              Akun Demo Gizi (sandi: <span className="font-num text-[#14211b]">password123</span>) — atau gunakan username &amp; sandi asli Keuangan MBG Anda.
-            </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-              {DEMO_ACCOUNTS.map((acc) => (
-                <button
-                  key={acc.identifier}
-                  type="button"
-                  onClick={() => {
-                    setIdentifier(acc.identifier);
-                    setPassword("password123");
-                  }}
-                  className={`text-left rounded-xl border px-3 py-2 transition-colors cursor-pointer ${
-                    identifier === acc.identifier
-                      ? "border-emerald-700 bg-emerald-50/70"
-                      : "border-[#dfe5de] hover:bg-[#f7f8f5]"
-                  }`}
-                >
-                  <div className="text-xs font-bold text-[#14211b]">{acc.label}</div>
-                  <div className="text-[11px] text-[#52635b] truncate">{acc.desc}</div>
-                </button>
-              ))}
-            </div>
-          </div>
+          <p className="mt-6 pt-5 border-t border-[#dfe5de] text-center text-xs text-[#52635b]">
+            Belum memiliki akun atau lupa kata sandi? Hubungi <strong>Admin Pusat SPPG</strong>.
+          </p>
         </div>
       </div>
     </div>

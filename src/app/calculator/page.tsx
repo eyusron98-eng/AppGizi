@@ -106,8 +106,8 @@ export default function CalculatorPage() {
       setFoods(fd.foods || []);
       const list: TargetGroupItem[] = td.targetGroups || [];
       setTargetGroups(list);
-      const sd46 = list.find((g) => g.code === "SD_4_6") || list[0];
-      if (sd46) setTargetGroupId(sd46.id);
+      const pb = list.find((g) => g.code === "PORSI_BESAR") || list[0];
+      if (pb) setTargetGroupId(pb.id);
       const rList: SavedRecipe[] = rd.recipes || [];
       setRecipes(rList);
       if (rList.length > 0) {

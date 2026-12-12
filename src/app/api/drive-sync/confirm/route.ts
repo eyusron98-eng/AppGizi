@@ -9,6 +9,8 @@ const confirmItemSchema = z.object({
   inputMode: z.enum(["BERAT_KOTOR", "BERAT_BERSIH", "BERAT_MATANG", "URT"]).default("BERAT_BERSIH"),
   gramsBesar: z.coerce.number().min(0),
   gramsKecil: z.coerce.number().min(0),
+  gramsBalita: z.coerce.number().min(0).optional().default(0),
+  allocationTag: z.enum(["REGULER", "KHUSUS_SD", "KHUSUS_BALITA", "KHUSUS_ALERGI"]).optional().default("REGULER"),
   menuGroup: z.string().default("Menu Harian"),
   bahanRaw: z.string().default(""),
   notes: z.string().nullable().optional(),
@@ -19,14 +21,22 @@ const confirmSchema = z.object({
   logDate: z.string().min(8),
   mealTime: z.enum(["MAKAN_PAGI", "MAKAN_SIANG", "SELINGAN"]).default("MAKAN_SIANG"),
   menuTitle: z.string().min(2),
+  menuDescription: z.string().max(1200).nullable().optional(),
+  specialNotes: z.string().max(1200).nullable().optional(),
+  photoUrl: z.string().max(700000).nullable().optional(),
+  photoUrlBesar: z.string().max(700000).nullable().optional(),
+  photoUrlKecil: z.string().max(700000).nullable().optional(),
+  photoUrlBalita: z.string().max(700000).nullable().optional(),
   spreadsheetName: z.string().default(""),
   sheetName: z.string().default(""),
   saveBesar: z.boolean().default(true),
   saveKecil: z.boolean().default(true),
+  saveBalita: z.boolean().optional().default(false),
   targetGroupBesarId: z.string().min(1),
   targetGroupKecilId: z.string().min(1),
   portionsBesar: z.coerce.number().int().min(1),
   portionsKecil: z.coerce.number().int().min(1),
+  portionsBalita: z.coerce.number().int().min(0).optional().default(0),
   agNotes: z.string().optional(),
   items: z.array(confirmItemSchema).min(1, "Minimal 1 bahan yang terpetakan ke TKPI/DKBM diperlukan"),
 });
@@ -52,6 +62,17 @@ export async function POST(request: Request) {
     }
 
     const d = parsed.data;
+    const kitchen = await prisma.kitchen.findUnique({ where: { id: d.kitchenId } });
+    if (!kitchen) {
+      return NextResponse.json({ error: "Dapur tidak ditemukan" }, { status: 404 });
+    }
+    if (user.role !== "ADMIN_PUSAT" && user.sppgId && kitchen.sppgId !== user.sppgId) {
+      return NextResponse.json(
+        { error: "Anda hanya dapat mengonfirmasi menu untuk dapur SPPG Anda sendiri" },
+        { status: 403 }
+      );
+    }
+
     const foodIds = [...new Set(d.items.map((i) => i.foodItemId))];
     const [foods, tgBesar, tgKecil] = await Promise.all([
       prisma.foodItem.findMany({ where: { id: { in: foodIds } } }),
@@ -63,12 +84,15 @@ export async function POST(request: Request) {
     const createdLogs: { id: string; label: string; energi: number; protein: number; compliance: string }[] = [];
 
     const saveVariant = async (
-      variantLabel: "Porsi Besar" | "Porsi Kecil",
+      variantLabel: "Porsi Besar" | "Porsi Kecil" | "Porsi Kecil - Balita",
       targetGroup: NonNullable<typeof tgBesar>,
       portions: number,
+      variantPhotoUrl: string | null,
+      filterFn: (it: z.infer<typeof confirmItemSchema>) => boolean,
       getGrams: (it: z.infer<typeof confirmItemSchema>) => number
     ) => {
       const activeItems = d.items
+        .filter(filterFn)
         .map((it) => ({ ...it, qty: getGrams(it), food: foodMap.get(it.foodItemId) }))
         .filter((it) => it.food && it.qty > 0);
 
@@ -107,6 +131,9 @@ export async function POST(request: Request) {
           mealTime: d.mealTime,
           targetGroupId: targetGroup.id,
           menuTitle: `[${variantLabel}] ${d.menuTitle}`,
+          menuDescription: d.menuDescription?.trim() || null,
+          specialNotes: d.specialNotes?.trim() || null,
+          photoUrl: variantPhotoUrl,
           portionsPlanned: portions,
           portionsActual: portions,
           status: "VERIFIED",
@@ -125,6 +152,9 @@ export async function POST(request: Request) {
           snapNatrium: calc.perPortion.natrium,
           snapZinc: calc.perPortion.zinc,
           snapVitA: calc.perPortion.vitA,
+          snapVitB1: calc.perPortion.vitB1 ?? 0,
+          snapVitB2: calc.perPortion.vitB2 ?? 0,
+          snapVitB3: calc.perPortion.vitB3 ?? 0,
           snapVitC: calc.perPortion.vitC,
           snapTargetEnergi: calc.akgComparison!.targets.energi,
           snapTargetProtein: calc.akgComparison!.targets.protein,
@@ -161,6 +191,9 @@ export async function POST(request: Request) {
               natrium: ci.nutrients.natrium,
               zinc: ci.nutrients.zinc,
               vitA: ci.nutrients.vitA,
+              vitB1: ci.nutrients.vitB1 ?? 0,
+              vitB2: ci.nutrients.vitB2 ?? 0,
+              vitB3: ci.nutrients.vitB3 ?? 0,
               vitC: ci.nutrients.vitC,
             })),
           },
@@ -177,10 +210,34 @@ export async function POST(request: Request) {
     };
 
     if (d.saveBesar && tgBesar) {
-      await saveVariant("Porsi Besar", tgBesar, d.portionsBesar, (it) => it.gramsBesar);
+      await saveVariant(
+        "Porsi Besar",
+        tgBesar,
+        d.portionsBesar,
+        d.photoUrlBesar || d.photoUrl || null,
+        (it) => it.allocationTag === "REGULER",
+        (it) => it.gramsBesar
+      );
     }
     if (d.saveKecil && tgKecil) {
-      await saveVariant("Porsi Kecil", tgKecil, d.portionsKecil, (it) => it.gramsKecil);
+      await saveVariant(
+        "Porsi Kecil",
+        tgKecil,
+        d.portionsKecil,
+        d.photoUrlKecil || d.photoUrl || null,
+        (it) => it.allocationTag === "REGULER" || it.allocationTag === "KHUSUS_SD",
+        (it) => it.gramsKecil
+      );
+    }
+    if (d.saveBalita && d.portionsBalita > 0 && tgKecil) {
+      await saveVariant(
+        "Porsi Kecil - Balita",
+        tgKecil,
+        d.portionsBalita,
+        d.photoUrlBalita || d.photoUrlKecil || d.photoUrl || null,
+        (it) => it.allocationTag === "REGULER" || it.allocationTag === "KHUSUS_BALITA",
+        (it) => (it.gramsBalita > 0 ? it.gramsBalita : it.gramsKecil)
+      );
     }
 
     return NextResponse.json({ createdLogs }, { status: 201 });

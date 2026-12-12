@@ -98,12 +98,12 @@ export async function POST(request: Request) {
 
     const tgBesar =
       (targetGroupBesarId && targetGroups.find((g) => g.id === targetGroupBesarId)) ||
-      targetGroups.find((g) => g.code === "SD_4_6") ||
+      targetGroups.find((g) => g.code === "PORSI_BESAR") ||
       targetGroups[0];
     const tgKecil =
       (targetGroupKecilId && targetGroups.find((g) => g.id === targetGroupKecilId)) ||
-      targetGroups.find((g) => g.code === "SD_1_3") ||
-      targetGroups[0];
+      targetGroups.find((g) => g.code === "PORSI_KECIL") ||
+      targetGroups[targetGroups.length - 1];
 
     const foodCandidates: FoodCandidate[] = rawFoods.map((f) => ({
       ...f,
@@ -150,8 +150,19 @@ export async function POST(request: Request) {
         continue;
       }
 
+      const allergyItems = parsedSheet.ingredients.filter((it) => it.allocationTag === "KHUSUS_ALERGI");
+      const specialNotesAuto =
+        allergyItems.length > 0
+          ? `Substitusi Khusus Alergi: ${allergyItems.map((a) => a.bahanRaw).join(", ")}`
+          : null;
+
+      // Bahan utama + bumbu wajib (Minyak, Tepung, dll). Bumbu pelengkap opsional tidak dimasukkan otomatis
       const matchedItems = parsedSheet.ingredients.filter(
-        (it) => it.matchedFoodId && foodMap.has(it.matchedFoodId)
+        (it) =>
+          it.matchedFoodId &&
+          foodMap.has(it.matchedFoodId) &&
+          it.allocationTag !== "KHUSUS_ALERGI" &&
+          (!it.isSeasoning || it.isMandatorySeasoning)
       );
       if (matchedItems.length === 0) {
         skippedEmpty++;
@@ -216,6 +227,7 @@ export async function POST(request: Request) {
             mealTime: "MAKAN_SIANG",
             targetGroupId: targetGroup.id,
             menuTitle: `[${variantLabel}] ${parsedSheet.menuTitleSummary}`,
+            specialNotes: specialNotesAuto,
             portionsPlanned: safePortions,
             portionsActual: safePortions,
             status: "VERIFIED",
@@ -234,6 +246,9 @@ export async function POST(request: Request) {
             snapNatrium: calc.perPortion.natrium,
             snapZinc: calc.perPortion.zinc,
             snapVitA: calc.perPortion.vitA,
+            snapVitB1: calc.perPortion.vitB1 ?? 0,
+            snapVitB2: calc.perPortion.vitB2 ?? 0,
+            snapVitB3: calc.perPortion.vitB3 ?? 0,
             snapVitC: calc.perPortion.vitC,
             snapTargetEnergi: calc.akgComparison!.targets.energi,
             snapTargetProtein: calc.akgComparison!.targets.protein,
@@ -270,6 +285,9 @@ export async function POST(request: Request) {
                 natrium: ci.nutrients.natrium,
                 zinc: ci.nutrients.zinc,
                 vitA: ci.nutrients.vitA,
+                vitB1: ci.nutrients.vitB1 ?? 0,
+                vitB2: ci.nutrients.vitB2 ?? 0,
+                vitB3: ci.nutrients.vitB3 ?? 0,
                 vitC: ci.nutrients.vitC,
               })),
             },

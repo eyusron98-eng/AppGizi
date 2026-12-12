@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import {
   FileSpreadsheet,
   Upload,
@@ -62,6 +62,7 @@ const ENTITY_CARDS: {
 ];
 
 export default function ExcelSyncPage() {
+  const [userRole, setUserRole] = useState<string | null>(null);
   const [entityType, setEntityType] = useState<SyncEntityType>("foods");
   const [file, setFile] = useState<File | null>(null);
   const [inspectData, setInspectData] = useState<InspectResult | null>(null);
@@ -70,6 +71,13 @@ export default function ExcelSyncPage() {
   const [syncing, setSyncing] = useState(false);
   const [syncResult, setSyncResult] = useState<SyncResult | null>(null);
   const [errorMsg, setErrorMsg] = useState("");
+
+  useEffect(() => {
+    fetch("/api/auth/me")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => setUserRole(d?.user?.role || ""))
+      .catch(() => setUserRole(""));
+  }, []);
 
   async function inspectExcel(selectedFile: File, type: SyncEntityType, sheetName?: string) {
     setLoadingInspect(true);
@@ -151,6 +159,23 @@ export default function ExcelSyncPage() {
     } finally {
       setSyncing(false);
     }
+  }
+
+  if (userRole !== null && userRole !== "ADMIN_PUSAT") {
+    return (
+      <AppShell
+        title="Sinkronisasi Excel (.xlsx)"
+        subtitle="Sinkronisasi data Excel massal khusus akun Admin Pusat"
+      >
+        <div className="bg-white rounded-2xl border border-[#dfe5de] p-10 text-center max-w-lg mx-auto space-y-3">
+          <AlertCircle className="h-9 w-9 text-amber-600 mx-auto" />
+          <h2 className="text-base font-bold text-[#14211b]">Akses Khusus Admin Pusat</h2>
+          <p className="text-xs text-[#52635b]">
+            Menu Sinkronisasi Excel hanya tersedia untuk akun Admin Pusat. Untuk mengunduh laporan Excel per SPPG, silakan gunakan halaman <strong>Handbook &amp; Laporan SPPG</strong>.
+          </p>
+        </div>
+      </AppShell>
+    );
   }
 
   const fields = SYNC_FIELDS[entityType];
