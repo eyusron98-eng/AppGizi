@@ -673,7 +673,11 @@ export async function getKwitansiHarian(me: FinActor, p: FinParams): Promise<Fin
 
   const ang = await anggaranKwitansiTanggalDb(dapurId, tanggal, txHari);
   const fileMap: Record<string, string> = {};
-  for (const f of kwFiles) if (/^https:\/\//.test(f.url)) fileMap[f.jenis] = f.url;
+  // Aslap tidak boleh menerima tautan arsip PDF (berisi nominal per orang);
+  // UI memang tidak menampilkannya untuk aslap, jadi jangan dikirim sama sekali.
+  if (!isAslap) {
+    for (const f of kwFiles) if (/^https:\/\//.test(f.url)) fileMap[f.jenis] = f.url;
+  }
 
   return {
     ok: true,
