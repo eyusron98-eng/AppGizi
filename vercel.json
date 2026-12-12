@@ -1,7 +1,7 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "framework": "nextjs",
-  "buildCommand": "prisma generate && prisma db push && npm run db:seed && next build",
+  "buildCommand": "prisma generate && if [ \"$VERCEL_ENV\" = \"production\" ]; then prisma db push && npm run db:seed; else echo \"Lewati db push & seed di luar produksi\"; fi && next build",
   "functions": {
     "src/app/api/drive-sync/**/*.ts": {
       "maxDuration": 30
