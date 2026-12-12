@@ -47,7 +47,9 @@ function normDate(v: unknown): string {
   return s;
 }
 
-function mapRole(finRole: string): UserRole {
+// Peran kosong/tidak dikenal TIDAK boleh jatuh ke AKUNTAN (akses keuangan).
+// Kembalikan null supaya baris itu dilewati dan dilaporkan.
+function mapRole(finRole: string): UserRole | null {
   switch (finRole.trim().toLowerCase()) {
     case "admin":
       return "ADMIN_PUSAT";
@@ -62,7 +64,7 @@ function mapRole(finRole: string): UserRole {
     case "asisten":
       return "ASISTEN_ADMIN";
     default:
-      return "AKUNTAN";
+      return null;
   }
 }
 
@@ -127,6 +129,12 @@ async function importAll() {
     const passwordHash = str(r[2]);
     const nama = str(r[3]) || username;
     const role = mapRole(str(r[4]));
+    if (!role) {
+      console.warn(
+        `⚠ Pengguna ${legacyUserId} (${username}) dilewati: peran "${str(r[4])}" tidak dikenal/kosong.`
+      );
+      continue;
+    }
     const dapurId = str(r[5]);
     const isActive = str(r[6]).toUpperCase() !== "TIDAK";
     const sppgId = dapurId ? dapurToSppgId.get(dapurId) ?? null : null;

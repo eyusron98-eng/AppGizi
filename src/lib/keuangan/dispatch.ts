@@ -88,7 +88,7 @@ import {
   uploadBukti,
 } from "./dokumen";
 
-const READONLY_ACTIONS = new Set([
+export const READONLY_ACTIONS: ReadonlySet<string> = new Set([
   "ping",
   "getPeriodeList",
   "getActivePeriode",

@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { canAccessKeuangan, getSessionUser } from "@/lib/auth";
 import { resolveFinActor, type FinParams } from "@/lib/keuangan/context";
-import { dispatchKeuanganAction } from "@/lib/keuangan/dispatch";
+import { READONLY_ACTIONS, dispatchKeuanganAction } from "@/lib/keuangan/dispatch";
 
 async function handle(action: string, params: FinParams) {
   const session = await getSessionUser();
@@ -29,15 +29,21 @@ async function handle(action: string, params: FinParams) {
     const result = await dispatchKeuanganAction(actor, action, params);
     return NextResponse.json(result);
   } catch (err) {
+    // Detail galat (mis. pesan Google Drive/Prisma) hanya ke log server, bukan ke klien.
     console.error(`[API /api/keuangan] action=${action} error:`, err);
     return NextResponse.json(
-      { ok: false, error: (err as Error).message || "Terjadi kesalahan server." },
+      { ok: false, error: "Terjadi kesalahan server. Coba lagi atau hubungi admin." },
       { status: 500 }
     );
   }
 }
 
 export async function POST(request: Request) {
+  // Tolak body non-JSON (mis. form lintas situs ber-enctype text/plain).
+  const ctype = request.headers.get("content-type") || "";
+  if (!ctype.toLowerCase().startsWith("application/json")) {
+    return NextResponse.json({ ok: false, error: "Content-Type harus application/json." }, { status: 415 });
+  }
   try {
     const body = (await request.json()) as FinParams;
     const action = String(body.action || "");
@@ -59,6 +65,14 @@ export async function GET(request: Request) {
   const action = String(params.action || "");
   if (!action) {
     return NextResponse.json({ ok: false, error: "Parameter action wajib diisi." }, { status: 400 });
+  }
+  // GET hanya untuk aksi baca. Cookie sesi ikut terkirim saat orang membuka tautan
+  // (SameSite=Lax), jadi aksi yang mengubah/menghapus data wajib lewat POST.
+  if (!READONLY_ACTIONS.has(action)) {
+    return NextResponse.json(
+      { ok: false, error: "Aksi ini hanya boleh lewat POST." },
+      { status: 405, headers: { Allow: "POST" } }
+    );
   }
   return handle(action, params);
 }

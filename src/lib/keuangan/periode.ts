@@ -243,6 +243,15 @@ export async function computeVADb(dapurId: string, periode: PeriodeDto) {
   };
 }
 
+// Peran yang terikat ke satu dapur tidak boleh memilih dapur lain lewat parameter.
+function dapurTerikat(me: FinActor): boolean {
+  return me.role === "akuntan" || me.role === "pic" || me.role === "aslap";
+}
+function dapurBaca(me: FinActor, p: FinParams): string {
+  if (dapurTerikat(me)) return me.dapur || "";
+  return String(p.dapur || me.dapur || "");
+}
+
 // ── Periode Actions ───────────────────────────────────────────
 
 export async function getPeriodeList(me: FinActor, p: FinParams): Promise<FinResult> {
@@ -262,7 +271,7 @@ export async function getPeriodeList(me: FinActor, p: FinParams): Promise<FinRes
 }
 
 export async function getActivePeriode(me: FinActor, p: FinParams): Promise<FinResult> {
-  const dapurId = String(p.dapur || me.dapur || "");
+  const dapurId = dapurBaca(me, p);
   if (!dapurId) return { ok: false, error: "dapur wajib" };
   const row = await prisma.finPeriode.findFirst({
     where: { dapurId, status: "AKTIF" },
@@ -362,7 +371,7 @@ export async function updatePeriode(me: FinActor, p: FinParams): Promise<FinResu
 
   const cur = await prisma.finPeriode.findUnique({ where: { id } });
   if (!cur) return { ok: false, error: "Periode tidak ditemukan" };
-  if (me.dapur && cur.dapurId !== me.dapur) return { ok: false, error: "Bukan periode dapur Anda" };
+  if (!me.dapur || cur.dapurId !== me.dapur) return { ok: false, error: "Bukan periode dapur Anda" };
   if (cur.status.toUpperCase() !== "AKTIF") return { ok: false, error: "Periode sudah ditutup" };
 
   const tMulai = p.tanggal_mulai ? String(p.tanggal_mulai).substring(0, 10) : cur.tanggalMulai;
@@ -420,14 +429,18 @@ export async function updatePeriode(me: FinActor, p: FinParams): Promise<FinResu
 export async function closePeriode(me: FinActor, p: FinParams): Promise<FinResult> {
   if (me.role !== "akuntan") return { ok: false, error: "Hanya akuntan" };
   const id = String(p.id || "");
+  if (!id) return { ok: false, error: "id wajib" };
   const cur = await prisma.finPeriode.findUnique({ where: { id } });
   if (!cur) return { ok: false, error: "Periode tidak ditemukan" };
+  if (!me.dapur || cur.dapurId !== me.dapur) return { ok: false, error: "Bukan periode dapur Anda" };
   if (cur.status.toUpperCase() !== "AKTIF") return { ok: false, error: "Periode sudah ditutup" };
 
-  await prisma.finPeriode.update({
-    where: { id },
+  // Tutup hanya bila masih AKTIF dan milik dapur ini (cek ulang saat menulis).
+  const res = await prisma.finPeriode.updateMany({
+    where: { id, dapurId: me.dapur, status: cur.status },
     data: { status: "DITUTUP", updatedAt: nowTimestamp(), updatedBy: me.id },
   });
+  if (res.count !== 1) return { ok: false, error: "Periode berubah saat diproses. Muat ulang lalu coba lagi." };
   await logFinActivity(me.id, "closePeriode", id);
   return { ok: true };
 }
@@ -466,7 +479,7 @@ export async function deletePeriode(me: FinActor, p: FinParams): Promise<FinResu
 // ── Topup Actions ─────────────────────────────────────────────
 
 export async function getPettyTopups(me: FinActor, p: FinParams): Promise<FinResult> {
-  const dapurId = String(p.dapur || me.dapur || "");
+  const dapurId = dapurBaca(me, p);
   if (!dapurId) return { ok: false, error: "dapur wajib" };
   const periodeId = p.periode_id ? String(p.periode_id) : undefined;
   const rows = await prisma.finPettyTopup.findMany({
@@ -524,7 +537,7 @@ export async function addPettyTopup(me: FinActor, p: FinParams): Promise<FinResu
 }
 
 export async function getVATopups(me: FinActor, p: FinParams): Promise<FinResult> {
-  const dapurId = String(p.dapur || me.dapur || "");
+  const dapurId = dapurBaca(me, p);
   if (!dapurId) return { ok: false, error: "dapur wajib" };
   const periodeId = p.periode_id ? String(p.periode_id) : undefined;
   const rows = await prisma.finVATopup.findMany({

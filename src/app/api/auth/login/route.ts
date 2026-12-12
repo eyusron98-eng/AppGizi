@@ -25,15 +25,16 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: "Email atau username wajib diisi" }, { status: 400 });
     }
 
-    const user = await prisma.user.findFirst({
-      where: {
-        OR: [{ email: rawId }, { username: rawId }],
-      },
-      include: {
-        sppg: { select: { id: true, name: true, finDapurId: true } },
-        kitchen: { select: { id: true, name: true } },
-      },
-    });
+    // Cocokkan email persis lebih dulu, baru username. Dengan OR + findFirst,
+    // username seseorang yang sama dengan email orang lain bisa membuat
+    // login mengarah ke akun yang salah.
+    const include = {
+      sppg: { select: { id: true, name: true, finDapurId: true } },
+      kitchen: { select: { id: true, name: true } },
+    } as const;
+    const user =
+      (await prisma.user.findFirst({ where: { email: rawId }, include })) ??
+      (await prisma.user.findFirst({ where: { username: rawId }, include }));
 
     if (!user || !user.isActive) {
       return NextResponse.json(

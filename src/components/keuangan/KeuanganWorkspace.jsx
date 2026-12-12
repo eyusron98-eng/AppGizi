@@ -93,7 +93,12 @@ const READ_CACHE_TTL = {
   getDataLPDH: 120000, getHarianLPDH: 120000, getRelawanTetap: 180000, getRelawanBayar: 120000,
   getKwitansiHarian: 90000, getTugasHarian: 90000, getUsers: 180000,
 };
-const API_STORAGE_KEY = 'mbg_api_cache_v2';
+const API_STORAGE_KEY = 'mbg_api_cache_v3';
+// Respons berisi gambar tanda tangan tidak boleh tersimpan di localStorage (bisa dibaca
+// pengguna lain di perangkat bersama). Tetap boleh di-cache di memori selama tab terbuka.
+const API_NO_PERSIST = { getTtd: 1, getTtdPengesahan: 1, getPenandatangan: 1 };
+function apiCacheKeyAction(k) { return String(k).split('|')[3] || ''; }
+try { localStorage.removeItem('mbg_api_cache_v2'); } catch (e) {}
 const API_STORAGE_TTL = 600000;   // 10 menit di localStorage
 const _apiCache = {};
 const _apiInflight = {};
@@ -116,7 +121,7 @@ function flushApiCacheStorage() {
   try {
     const now = Date.now();
     const keys = Object.keys(_apiCache)
-      .filter(function(k) { return _apiCache[k] && (now - _apiCache[k].t < API_STORAGE_TTL); })
+      .filter(function(k) { return _apiCache[k] && (now - _apiCache[k].t < API_STORAGE_TTL) && !API_NO_PERSIST[apiCacheKeyAction(k)]; })
       .sort(function(a, b) { return _apiCache[b].t - _apiCache[a].t; })
       .slice(0, 32);
     const out = {};
@@ -146,19 +151,27 @@ function seedApiCache(action, params, val) {
   _apiCache[apiCacheKey(action, params)] = { t: Date.now(), v: val };
   scheduleApiCacheSave();
 }
+// Semua permintaan lewat POST (server menolak aksi ubah/hapus via GET).
+// Nilai dikirim sebagai string persis seperti dulu di query string, agar handler tidak berubah perilaku.
 function fetchApiRaw(action, params) {
   return kirimDenganSesi(async function(tok) {
-    const url = new URL(API_URL, window.location.origin);
-    url.searchParams.set("action", action);
-    if (tok && !params.token) url.searchParams.set("token", tok);
-    const sb = paramSebagai(); Object.keys(sb).forEach(function(k) { url.searchParams.set(k, sb[k]); });
+    const body = { action: action };
+    if (tok && !params.token) body.token = tok;
+    const sb = paramSebagai(); Object.keys(sb).forEach(function(k) { body[k] = String(sb[k]); });
     Object.keys(params).forEach(function(k) {
       if (params[k] !== undefined && params[k] !== null) {
-        url.searchParams.set(k, typeof params[k] === "object" ? JSON.stringify(params[k]) : String(params[k]));
+        body[k] = typeof params[k] === "object" ? JSON.stringify(params[k]) : String(params[k]);
       }
     });
-    try { const res = await fetch(url.toString(), { method: "GET", credentials: "same-origin" }); return await res.json(); }
-    catch (e) { return { ok: false, error: "Koneksi gagal: " + e.message }; }
+    try {
+      const res = await fetch(API_URL, {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body)
+      });
+      return await res.json();
+    } catch (e) { return { ok: false, error: "Koneksi gagal: " + e.message }; }
   });
 }
 async function api(action, params) {

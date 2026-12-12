@@ -21,8 +21,15 @@ export interface SessionUser {
 }
 
 function getSecretKey(): Uint8Array {
-  const secret =
-    process.env.JWT_SECRET || "appgizi-sppg-fallback-dev-secret-change-me";
+  const secret = process.env.JWT_SECRET;
+  if (!secret || secret.length < 32) {
+    // Repo ini publik: kunci cadangan yang tertulis di kode bisa dipakai siapa saja
+    // untuk memalsukan sesi. Di produksi, gagal tertutup.
+    if (process.env.NODE_ENV === "production") {
+      throw new Error("JWT_SECRET belum diatur (minimal 32 karakter).");
+    }
+    return new TextEncoder().encode(secret || "appgizi-dev-only-secret-not-for-production");
+  }
   return new TextEncoder().encode(secret);
 }
 
