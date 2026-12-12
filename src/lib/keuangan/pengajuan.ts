@@ -1505,7 +1505,15 @@ export async function realisasiMassal(me: FinActor, p: FinParams): Promise<FinRe
   const tanpaMutasi = p.tanpa_mutasi === true || p.tanpa_mutasi === "true";
   const catatAdmin = !(p.catat_admin === false || p.catat_admin === "false");
 
-  const mutasiRaw = tanpaMutasi ? null : bacaJson<{ debit?: unknown[]; saldoAkhir?: number; saldoAwal?: number }>(p.mutasi);
+  const mutasiRaw = tanpaMutasi
+    ? null
+    : bacaJson<{
+        debit?: unknown[];
+        saldoAkhir?: number;
+        saldoAwal?: number;
+        dari?: string;
+        sampai?: string;
+      }>(p.mutasi);
   const mutasi =
     mutasiRaw && Array.isArray(mutasiRaw.debit) && mutasiRaw.debit.length <= 3000
       ? mutasiRaw
@@ -1524,7 +1532,7 @@ export async function realisasiMassal(me: FinActor, p: FinParams): Promise<FinRe
 
   const dapurIds = dapurId === "ALL" ? semuaDapur.map((x) => x.id) : [dapurId];
 
-  const [itemsRaw, headsRaw, periodesRaw, txAdaRaw, allNoBukti, identRows, vaTopupsAll] =
+  const [itemsRaw, headsRaw, periodesRaw, txAdaRaw, allNoBukti, identRows, vaTopupsAll, pettyTopupsAll] =
     await Promise.all([
       prisma.finPengajuanItem.findMany({
         where: { dapurId: { in: dapurIds }, status: "DISETUJUI", transaksiId: "" },
@@ -1535,6 +1543,7 @@ export async function realisasiMassal(me: FinActor, p: FinParams): Promise<FinRe
       prisma.finTransaksi.findMany({ select: { noBukti: true } }),
       prisma.finIdentitasLPDH.findMany({ where: { dapurId: { in: dapurIds } } }),
       prisma.finVATopup.findMany({ where: { dapurId: { in: dapurIds } } }),
+      prisma.finPettyTopup.findMany({ where: { dapurId: { in: dapurIds } } }),
     ]);
 
   const heads = Object.fromEntries(headsRaw.map((h) => [h.id, h]));
@@ -1622,12 +1631,13 @@ export async function realisasiMassal(me: FinActor, p: FinParams): Promise<FinRe
         ? it.rencana_riil
         : it.nominal
       : it.nominal;
-    const fee =
-      it.biaya_admin > 0
-        ? it.biaya_admin
-        : catatAdmin === false
-        ? 0
-        : feeTransfer(it.bank, bankVAMap[it.dapur] || "");
+    // "Jangan catat biaya admin" berlaku juga untuk biaya yang tersimpan di baris (temuan 12).
+    // Di mode mutasi, biaya diambil dari mutasi bank di bawah.
+    const fee = !catatAdmin
+      ? 0
+      : it.biaya_admin > 0
+      ? it.biaya_admin
+      : feeTransfer(it.bank, bankVAMap[it.dapur] || "");
     siap.push({
       it,
       dapur: it.dapur,
@@ -1644,6 +1654,8 @@ export async function realisasiMassal(me: FinActor, p: FinParams): Promise<FinRe
   let mutasiSummary: Record<string, unknown> | null = null;
   let cekSaldo: Record<string, unknown> | null = null;
   if (mutasi) {
+    let debitGanda = 0;
+    const sudahAda = new Set<string>();
     const deb: MutasiDebit[] = (mutasi.debit || [])
       .map((raw, i) => {
         const d = (raw || {}) as Record<string, unknown>;
@@ -1658,15 +1670,30 @@ export async function realisasiMassal(me: FinActor, p: FinParams): Promise<FinRe
           pakai: null,
         };
       })
-      .filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d.tgl) && d.nom > 0);
+      .filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d.tgl) && d.nom > 0)
+      // Mutasi yang tumpang tindih mengirim baris yang sama dua kali. Satu transfer bank
+      // tidak boleh merealisasi dua pengajuan, jadi salinan identik dibuang (temuan 55).
+      .filter((d) => {
+        const kunci = `${d.tgl}|${d.nom}|${d.rek}|${d.fee}|${d.ref}|${d.ket}`;
+        if (sudahAda.has(kunci)) {
+          debitGanda++;
+          return false;
+        }
+        sudahAda.add(kunci);
+        return true;
+      });
 
     const tgls = deb.map((d) => d.tgl).sort();
     const dari = tgls[0] || "";
     const sampai = tgls[tgls.length - 1] || "";
     const dalam = (t: string) => !!dari && selisihHari(t, dari) >= -5 && selisihHari(t, sampai) <= 5;
-    const pilih = (nom: number, rek: string, tgl: string) => {
+    const pilih = (nom: number, rek: string, tgl: string, boleh?: (d: MutasiDebit) => boolean) => {
       const c = deb.filter(
-        (d) => d.pakai === null && d.nom === nom && Math.abs(selisihHari(d.tgl, tgl)) <= 5
+        (d) =>
+          d.pakai === null &&
+          d.nom === nom &&
+          Math.abs(selisihHari(d.tgl, tgl)) <= 5 &&
+          (!boleh || boleh(d))
       );
       c.sort(
         (a, b) =>
@@ -1681,18 +1708,25 @@ export async function realisasiMassal(me: FinActor, p: FinParams): Promise<FinRe
       select: { id: true, noRek: true },
     });
     const rekByItem = Object.fromEntries(allDapurItems.map((i) => [i.id, normRek(i.noRek)]));
+    const rekSiap = new Set(siap.map((x) => normRek(x.it.no_rek)).filter(Boolean));
 
     txAda
       .filter((t) => t.sumber !== "Petty Cash" && !isFeeLink(t.pengajuan_item_id) && dalam(t.tanggal))
       .sort((a, b) => a.tanggal.localeCompare(b.tanggal))
       .forEach((t) => {
-        const d = pilih(Math.round(t.riil), rekByItem[t.pengajuan_item_id] || "", t.tanggal);
+        const rekTx = rekByItem[t.pengajuan_item_id] || "";
+        // Transaksi lama hanya boleh "memakai" debit yang rekeningnya cocok, atau debit tanpa
+        // rekening yang tidak diklaim pengajuan lain. Jangan habiskan debit milik pengajuan B (temuan 16).
+        const d = pilih(Math.round(t.riil), rekTx, t.tanggal, (d) =>
+          rekTx ? !d.rek || d.rek === rekTx : !d.rek || !rekSiap.has(d.rek)
+        );
         if (d) d.pakai = `TX:${t.id}`;
       });
 
     const cocok: SiapEntry[] = [];
     const tanpa: Record<string, unknown>[] = [];
     const beda: Record<string, unknown>[] = [];
+    const rekKosong: Record<string, unknown>[] = [];
     const luar: Record<string, unknown>[] = [];
 
     for (const x of siap) {
@@ -1710,12 +1744,18 @@ export async function realisasiMassal(me: FinActor, p: FinParams): Promise<FinRe
         luar.push(ringkas);
         continue;
       }
-      const d = pilih(x.it.nominal, rek, x.tanggal);
+      // Debit bank = nilai yang benar-benar ditransfer (riil), bukan nominal anggaran (temuan 8).
+      const d = pilih(Math.round(x.riil), rek, x.tanggal);
       if (!d) {
         tanpa.push(ringkas);
         continue;
       }
-      if (d.rek && rek && d.rek !== rek) {
+      // Cocok otomatis hanya bila kedua rekening terbaca dan sama (temuan 6).
+      if (!d.rek || !rek) {
+        rekKosong.push({ ...ringkas, rekMutasi: d.rek, tglMutasi: d.tgl, ket: d.ket });
+        continue;
+      }
+      if (d.rek !== rek) {
         beda.push({ ...ringkas, rekMutasi: d.rek, tglMutasi: d.tgl, ket: d.ket });
         continue;
       }
@@ -1737,6 +1777,9 @@ export async function realisasiMassal(me: FinActor, p: FinParams): Promise<FinRe
       nilaiTanpaMutasi: jml(tanpa),
       rekBeda: beda.slice(0, 60),
       nRekBeda: beda.length,
+      rekTidakTerbaca: rekKosong.slice(0, 60),
+      nRekTidakTerbaca: rekKosong.length,
+      debitGanda,
       diluarMutasi: luar.length,
       nilaiDiluar: jml(luar),
       sisaDebit: sisa.slice(0, 60).map((d) => ({
@@ -1751,23 +1794,37 @@ export async function realisasiMassal(me: FinActor, p: FinParams): Promise<FinRe
       saldoAkhirBank,
     };
 
-    if (sampai) {
+    // Saldo akhir bank berlaku pada tanggal akhir mutasi, yang bisa lebih lambat dari
+    // debit terakhir (mis. ada dana masuk sesudahnya) (temuan 7).
+    const akhirMutasi = String(mutasi.sampai || "").substring(0, 10);
+    const tglSaldo =
+      /^\d{4}-\d{2}-\d{2}$/.test(akhirMutasi) && (!sampai || akhirMutasi >= sampai)
+        ? akhirMutasi
+        : sampai;
+    if (tglSaldo) {
       const perSampai = Object.values(periodeMap).find(
-        (x) => sampai >= x.tanggal_mulai && sampai <= x.tanggal_akhir
+        (x) => tglSaldo >= x.tanggal_mulai && tglSaldo <= x.tanggal_akhir
       );
       if (perSampai) {
+        // Hanya rekening VA: tanpa saldo awal kas kecil dan belanja kas kecil, dikurangi
+        // pemindahan VA ke kas kecil, memakai nilai yang benar-benar keluar (temuan 17).
         const tu = vaTopupsAll
-          .filter((x) => x.periodeId === perSampai.id && x.tanggal <= sampai)
+          .filter((x) => x.periodeId === perSampai.id && x.tanggal <= tglSaldo)
+          .reduce((a, x) => a + x.jumlah, 0);
+        const keKasKecil = pettyTopupsAll
+          .filter((x) => x.periodeId === perSampai.id && x.tanggal <= tglSaldo)
           .reduce((a, x) => a + x.jumlah, 0);
         const lama = txAda
-          .filter((x) => x.periode_id === perSampai.id && x.tanggal <= sampai)
-          .reduce((a, x) => a + nilaiLPDH(x), 0);
+          .filter(
+            (x) => x.periode_id === perSampai.id && x.sumber === "VA" && x.tanggal <= tglSaldo
+          )
+          .reduce((a, x) => a + (Number(x.riil) || 0), 0);
         const baru = siap
-          .filter((x) => x.periode.id === perSampai.id && x.tanggal <= sampai)
-          .reduce((a, x) => a + x.it.nominal + (x.fee || 0), 0);
-        const app = perSampai.saldoVA + perSampai.saldoPettyAwal + tu - lama - baru;
+          .filter((x) => x.periode.id === perSampai.id && x.tanggal <= tglSaldo)
+          .reduce((a, x) => a + x.riil + (x.fee || 0), 0);
+        const app = perSampai.saldoVA + tu - keKasKecil - lama - baru;
         cekSaldo = {
-          tanggal: sampai,
+          tanggal: tglSaldo,
           periode_no: perSampai.periode_no,
           aplikasi: app,
           bank: saldoAkhirBank,
@@ -1830,12 +1887,14 @@ export async function realisasiMassal(me: FinActor, p: FinParams): Promise<FinRe
     .map((k) => {
       const per = periodeMap[k];
       const dn = dapurMap[per.dapur]?.nama || per.dapur;
+      // Sama dengan dasar sisa VA di dasbor (computeVADb): saldo VA + top-up VA,
+      // dikurangi belanja dari VA dan pemindahan ke kas kecil (temuan 17).
       const awal =
         per.saldoVA +
-        per.saldoPettyAwal +
-        vaTopupsAll.filter((t) => t.periodeId === k).reduce((a, t) => a + t.jumlah, 0);
+        vaTopupsAll.filter((t) => t.periodeId === k).reduce((a, t) => a + t.jumlah, 0) -
+        pettyTopupsAll.filter((t) => t.periodeId === k).reduce((a, t) => a + t.jumlah, 0);
       const pakai = txAda
-        .filter((t) => t.periode_id === k)
+        .filter((t) => t.periode_id === k && t.sumber === "VA")
         .reduce((a, t) => a + nilaiLPDH(t), 0);
       return {
         dapur_id: per.dapur,
