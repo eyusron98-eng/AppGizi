@@ -2049,7 +2049,14 @@ function roGeserLebih(items, ctx, setelan, hariSet, dariTgl, luar) {
       pakai[t] -= butuh;
       const k = bagian.length;
       bagian.sort(function(a, b) { return a[0] < b[0] ? -1 : 1; });
-      const baru = bagian.map(function(b, i) { pakai[b[0]] += b[1] + f; return Object.assign({}, x, { id: x.id + '-' + (i + 1), tanggal: b[0], nominal: b[1], bagian: (i + 1) + '/' + k }); });
+      // rencana riil ikut dibagi sebanding nominal; sisa pembulatan masuk bagian terakhir
+      const rr = Number(x.rencana_riil) || 0; let rrSisa = rr;
+      const baru = bagian.map(function(b, i) {
+        pakai[b[0]] += b[1] + f;
+        const ubah = { id: x.id + '-' + (i + 1), tanggal: b[0], nominal: b[1], bagian: (i + 1) + '/' + k };
+        if (rr > 0) { const v = i === k - 1 ? rrSisa : Math.round(rr * b[1] / x.nominal); ubah.rencana_riil = v; rrSisa -= v; }
+        return Object.assign({}, x, ubah);
+      });
       hasil = hasil.filter(function(y) { return y.id !== x.id; }).concat(baru); pindah += k;
     });
   });

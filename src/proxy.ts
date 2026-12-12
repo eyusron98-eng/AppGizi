@@ -61,6 +61,9 @@ export async function proxy(request: NextRequest) {
     const role = String(payload.role || "");
     const allowGizi = GIZI_ROLES.has(role);
     const allowKeuangan = KEUANGAN_ROLES.has(role);
+    // Peran yang sudah tidak ada (mis. KEPALA_SPPG lama) = sesi kedaluwarsa, bukan
+    // dasbor kosong. Minta login ulang supaya sesi baru membawa peran terkini (temuan 65).
+    if (!allowGizi && !allowKeuangan) throw new Error("peran tidak dikenal");
 
     const isKeuanganPage = pathname === "/keuangan" || pathname.startsWith("/keuangan/");
     const isKeuanganApi = pathname === "/api/keuangan" || pathname.startsWith("/api/keuangan/");
@@ -83,10 +86,12 @@ export async function proxy(request: NextRequest) {
     return NextResponse.next();
   } catch {
     if (pathname.startsWith("/api/")) {
-      return NextResponse.json(
+      const res = NextResponse.json(
         { error: "Sesi kedaluwarsa. Silakan login kembali." },
         { status: 401 }
       );
+      res.cookies.delete(SESSION_COOKIE_NAME);
+      return res;
     }
     const response = NextResponse.redirect(new URL("/login", request.url));
     response.cookies.delete(SESSION_COOKIE_NAME);
