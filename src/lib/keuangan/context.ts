@@ -1,3 +1,4 @@
+import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import type { SessionUser, LegacyFinRole } from "@/lib/auth";
 import { toFinRole } from "@/lib/auth";
@@ -160,4 +161,63 @@ export async function siapkanNoBuktiDb(
     };
   }
   return { value: s };
+}
+
+// ── Nomor bukti: dipesan di dalam transaksi tulis ─────────────
+
+/** Nomor bukti baru saja dipakai baris lain oleh permintaan yang berjalan bersamaan. */
+export class NoBuktiBentrok extends Error {
+  constructor(public noBukti: string) {
+    super(
+      `Nomor bukti "${noBukti}" baru saja dipakai transaksi lain. Muat ulang, lalu ulangi.`
+    );
+  }
+}
+
+/**
+ * Kunci transaksi Postgres (dilepas otomatis saat transaksi selesai). Semua penulisan
+ * yang memakai ruang nomor yang sama berjalan bergiliran di sini.
+ */
+export async function kunciRuangNomor(db: Prisma.TransactionClient, ruang: string) {
+  await db.$queryRaw`SELECT 1 AS ok FROM (SELECT pg_advisory_xact_lock(hashtext(${ruang}))) AS k`;
+}
+
+/**
+ * Panggil di dalam transaksi tulis, tepat sebelum baris buku kas dibuat/diubah.
+ * Mengunci ruang nomor bukti lalu memastikan nomor yang akan ditulis belum dipakai
+ * baris lain dan tidak ganda di antara baris itu sendiri (termasuk akhiran -ADM).
+ * Tidak ada indeks unik di kolom ini, jadi pengecekan di bawah kunci inilah penjaganya.
+ */
+export async function pastikanNoBuktiBebas(
+  db: Prisma.TransactionClient,
+  baris: { id: string; noBukti: string }[]
+): Promise<void> {
+  if (!baris.some((b) => normNB(b.noBukti))) return;
+  await kunciRuangNomor(db, "fin:no-bukti");
+  const ids = new Set(baris.map((b) => b.id));
+  const lain = await db.finTransaksi.findMany({
+    where: { noBukti: { not: "" } },
+    select: { id: true, noBukti: true },
+  });
+  const dipakai = new Set(lain.filter((t) => !ids.has(t.id)).map((t) => normNB(t.noBukti)));
+  const baru = new Set<string>();
+  for (const b of baris) {
+    const n = normNB(b.noBukti);
+    if (!n) continue;
+    if (dipakai.has(n) || baru.has(n)) throw new NoBuktiBentrok(b.noBukti);
+    baru.add(n);
+  }
+}
+
+/** Jalankan transaksi tulis; bentrok nomor bukti menjadi pesan biasa, bukan galat 500. */
+export async function tulisBukuKas(
+  fn: (db: Prisma.TransactionClient) => Promise<void>
+): Promise<FinResult | null> {
+  try {
+    await prisma.$transaction(fn);
+    return null;
+  } catch (e) {
+    if (e instanceof NoBuktiBentrok) return { ok: false, error: e.message };
+    throw e;
+  }
 }

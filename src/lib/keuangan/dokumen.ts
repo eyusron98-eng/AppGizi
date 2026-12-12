@@ -6,6 +6,7 @@ import {
   getUserDisplayMaps,
   listDapurRows,
   logFinActivity,
+  kunciRuangNomor,
 } from "./context";
 import {
   JENIS_KW_FILE,
@@ -364,34 +365,40 @@ function kwitansiPerluList(k: KwContext): string[] {
   });
 }
 
-async function lengkapiNomorRelawanDb(dapurId: string, tanggal: string) {
-  const tanpa = await prisma.finKwitansiHarian.findMany({
-    where: { dapurId, tanggal, jenis: "RELAWAN", nomor: "" },
-    orderBy: { nama: "asc" },
-  });
-  if (!tanpa.length) return 0;
+class NomorKwBentrok extends Error {}
 
+function ruangNomorKw(dapurId: string, tanggal: string) {
+  return `fin:kw:${dapurId}:${tanggal.substring(0, 7)}`;
+}
+
+async function lengkapiNomorRelawanDb(dapurId: string, tanggal: string) {
+  const dapurs = await listDapurRows();
+  const kode = dapurs.find((x) => x.id === dapurId)?.kode || "";
   const bulan = tanggal.substring(0, 7);
-  const [dapurs, maxRow] = await Promise.all([
-    listDapurRows(),
-    prisma.finKwitansiHarian.aggregate({
+
+  // Baca baris tanpa nomor & nomor terakhir di bawah kunci bulan dapur ini, jadi dua
+  // pencetakan bersamaan tidak membagikan nomor yang sama (temuan 37).
+  return prisma.$transaction(async (db) => {
+    await kunciRuangNomor(db, ruangNomorKw(dapurId, tanggal));
+    const tanpa = await db.finKwitansiHarian.findMany({
+      where: { dapurId, tanggal, jenis: "RELAWAN", nomor: "" },
+      orderBy: { nama: "asc" },
+    });
+    if (!tanpa.length) return 0;
+    const maxRow = await db.finKwitansiHarian.aggregate({
       where: { dapurId, jenis: "RELAWAN", tanggal: { startsWith: bulan } },
       _max: { seq: true },
-    }),
-  ]);
-  const kode = dapurs.find((x) => x.id === dapurId)?.kode || "";
-  let seq = maxRow._max.seq || 0;
-
-  await prisma.$transaction(
-    tanpa.map((k) => {
+    });
+    let seq = maxRow._max.seq || 0;
+    for (const k of tanpa) {
       seq++;
-      return prisma.finKwitansiHarian.update({
+      await db.finKwitansiHarian.update({
         where: { id: k.id },
         data: { seq, nomor: nomorRelawan(seq, kode, tanggal) },
       });
-    })
-  );
-  return tanpa.length;
+    }
+    return tanpa.length;
+  });
 }
 
 export async function getKwitansiPerlu(me: FinActor, p: FinParams): Promise<FinResult> {
@@ -870,7 +877,26 @@ export async function terbitkanKwitansi(me: FinActor, p: FinParams): Promise<Fin
 
   const toDeleteIds = hariIni.filter((k) => !dipakai.has(k.penerimaId)).map((k) => k.id);
 
-  await prisma.$transaction(async (db) => {
+  const seqRlAwal = maxRlRow._max.seq || 0;
+  const seqBastiAwal = maxBastiRow._max.seq || 0;
+  try {
+   await prisma.$transaction(async (db) => {
+    // Nomor dihitung dari nilai terakhir yang dibaca di atas. Di bawah kunci bulan dapur
+    // ini, pastikan belum ada yang memakai nomor berikutnya sejak itu (temuan 37).
+    await kunciRuangNomor(db, ruangNomorKw(dapurId, tanggal));
+    const [rlKini, bastiKini] = await Promise.all([
+      db.finKwitansiHarian.aggregate({
+        where: { dapurId, jenis: "RELAWAN", tanggal: { startsWith: bulan } },
+        _max: { seq: true },
+      }),
+      db.finKwitansiHarian.aggregate({
+        where: { dapurId, NOT: { jenis: "RELAWAN" }, tanggal: { startsWith: bulan } },
+        _max: { seq: true },
+      }),
+    ]);
+    if ((rlKini._max.seq || 0) !== seqRlAwal || (bastiKini._max.seq || 0) !== seqBastiAwal) {
+      throw new NomorKwBentrok();
+    }
     if (toCreate.length) await db.finKwitansiHarian.createMany({ data: toCreate });
     for (const u of toUpdate) {
       await db.finKwitansiHarian.update({ where: { id: u.id }, data: u.data });
@@ -878,7 +904,16 @@ export async function terbitkanKwitansi(me: FinActor, p: FinParams): Promise<Fin
     if (toDeleteIds.length) {
       await db.finKwitansiHarian.deleteMany({ where: { id: { in: toDeleteIds } } });
     }
-  });
+   });
+  } catch (e) {
+    if (e instanceof NomorKwBentrok) {
+      return {
+        ok: false,
+        error: "Kwitansi lain di dapur ini baru saja diterbitkan. Muat ulang, lalu terbitkan lagi.",
+      };
+    }
+    throw e;
+  }
 
   await logFinActivity(
     me.id,

@@ -6,6 +6,8 @@ import {
   getUserDisplayMaps,
   listDapurRows,
   logFinActivity,
+  NoBuktiBentrok,
+  pastikanNoBuktiBebas,
   siapkanNoBuktiDb,
 } from "./context";
 import {
@@ -114,7 +116,9 @@ async function denganKlaim(fn: () => Promise<void>): Promise<FinResult | null> {
     await fn();
     return null;
   } catch (e) {
-    if (e instanceof KonflikData) return { ok: false, error: e.message };
+    if (e instanceof KonflikData || e instanceof NoBuktiBentrok) {
+      return { ok: false, error: e.message };
+    }
     throw e;
   }
 }
@@ -145,9 +149,33 @@ function validateItemInput(
   return null;
 }
 
+type NotaTerpakai = {
+  tx: Set<string>;
+  item: { id: string; n: string }[];
+};
+
+/** Muat sekali per permintaan; dipakai ulang untuk setiap baris (temuan 21). */
+async function muatNotaTerpakai(): Promise<NotaTerpakai> {
+  const [txRows, activeItems] = await Promise.all([
+    prisma.finTransaksi.findMany({ where: { noBukti: { not: "" } }, select: { noBukti: true } }),
+    prisma.finPengajuanItem.findMany({
+      where: {
+        notaNo: { not: "" },
+        status: { notIn: ["DITOLAK", "DIBATALKAN", "TEREALISASI"] },
+      },
+      select: { id: true, notaNo: true },
+    }),
+  ]);
+  return {
+    tx: new Set(txRows.map((t) => normNB(t.noBukti))),
+    item: activeItems.map((it) => ({ id: it.id, n: normNB(it.notaNo) })),
+  };
+}
+
 async function cekNotaNoDb(
   raw: unknown,
-  kecualiItemId?: string | null
+  kecualiItemId?: string | null,
+  terpakai?: NotaTerpakai
 ): Promise<{ value?: string; error?: string }> {
   const s = String(raw == null ? "" : raw).trim();
   if (!s) return { value: "" };
@@ -157,25 +185,14 @@ async function cekNotaNoDb(
     };
   }
   const n = normNB(s);
-  const [txRows, activeItems] = await Promise.all([
-    prisma.finTransaksi.findMany({ select: { noBukti: true } }),
-    prisma.finPengajuanItem.findMany({
-      where: {
-        notaNo: { not: "" },
-        status: { notIn: ["DITOLAK", "DIBATALKAN", "TEREALISASI"] },
-      },
-      select: { id: true, notaNo: true },
-    }),
-  ]);
-  for (const t of txRows) {
-    if (normNB(t.noBukti) === n) {
-      return {
-        error: `Nomor nota "${s}" sudah dipakai transaksi lain. Bila notanya berbeda (toko lain), tambahkan kode toko, cth. ${s}-TOKOA.`,
-      };
-    }
+  const tp = terpakai || (await muatNotaTerpakai());
+  if (tp.tx.has(n)) {
+    return {
+      error: `Nomor nota "${s}" sudah dipakai transaksi lain. Bila notanya berbeda (toko lain), tambahkan kode toko, cth. ${s}-TOKOA.`,
+    };
   }
-  for (const it of activeItems) {
-    if (it.id !== kecualiItemId && normNB(it.notaNo) === n) {
+  for (const it of tp.item) {
+    if (it.id !== kecualiItemId && it.n === n) {
       return {
         error: `Nomor nota "${s}" sudah dipakai pengajuan lain yang masih berjalan. Tambahkan kode toko bila notanya berbeda.`,
       };
@@ -388,6 +405,7 @@ export async function createPengajuan(me: FinActor, p: FinParams): Promise<FinRe
   const penerimaRows = await prisma.finPenerima.findMany();
   const penerimaMap = Object.fromEntries(penerimaRows.map((r) => [r.id, r]));
 
+  let notaTerpakai: NotaTerpakai | undefined;
   const prepared: {
     rinc: string;
     nota: string;
@@ -435,7 +453,8 @@ export async function createPengajuan(me: FinActor, p: FinParams): Promise<FinRe
     }
     let notaNo = "";
     if (it.nota_no !== undefined && it.nota_no !== null && String(it.nota_no).trim() !== "") {
-      const c2 = await cekNotaNoDb(it.nota_no, null);
+      notaTerpakai ??= await muatNotaTerpakai();
+      const c2 = await cekNotaNoDb(it.nota_no, null, notaTerpakai);
       if (c2.error) return { ok: false, error: `Baris ${k + 1}: ${c2.error}` };
       notaNo = c2.value || "";
       if (notaNo && prepared.some((x) => x.notaNo && normNB(x.notaNo) === normNB(notaNo))) {
@@ -1067,6 +1086,7 @@ export async function decidePengajuan(me: FinActor, p: FinParams): Promise<FinRe
   const gagalPutus = await denganKlaim(() =>
     prisma.$transaction(async (db) => {
       if (txToCreate.length) {
+        await pastikanNoBuktiBebas(db, txToCreate.map((r) => ({ id: String(r.id), noBukti: String(r.noBukti || "") })));
         await db.finTransaksi.createMany({ data: txToCreate });
       }
       for (const it of pending) {
@@ -1354,6 +1374,7 @@ export async function realisasiItem(me: FinActor, p: FinParams): Promise<FinResu
 
   const gagalRealisasi = await denganKlaim(() =>
     prisma.$transaction(async (db) => {
+      await pastikanNoBuktiBebas(db, txRows.map((r) => ({ id: String(r.id), noBukti: String(r.noBukti || "") })));
       await db.finTransaksi.createMany({ data: txRows });
       await klaimItem(db, jejakDari(row), {
         status: "TEREALISASI",
@@ -1405,8 +1426,7 @@ export async function addBiayaAdmin(me: FinActor, p: FinParams): Promise<FinResu
   const it = await prisma.finPengajuanItem.findUnique({ where: { id: tx.pengajuan_item_id } });
   if (!it) return { ok: false, error: "Baris pengajuan tidak ditemukan" };
 
-  await prisma.finTransaksi.create({
-    data: {
+  const dataAdm: Prisma.FinTransaksiUncheckedCreateInput = {
       id: `${tx.id}-ADM`,
       dapurId: it.dapurId,
       tanggal: tx.tanggal,
@@ -1422,8 +1442,19 @@ export async function addBiayaAdmin(me: FinActor, p: FinParams): Promise<FinResu
       createdBy: me.id,
       periodeId: it.periodeId,
       pengajuanItemId: BIAYA_ADMIN_PREFIX + it.id,
-    },
-  });
+  };
+  const gagalAdm = await denganKlaim(() =>
+    prisma.$transaction(async (db) => {
+      await pastikanNoBuktiBebas(db, [{ id: dataAdm.id!, noBukti: String(dataAdm.noBukti) }]);
+      // Dicek ulang di bawah kunci: dua klik bersamaan tidak membuat biaya admin ganda.
+      const sudah = await db.finTransaksi.count({
+        where: { pengajuanItemId: dataAdm.pengajuanItemId },
+      });
+      if (sudah) throw new KonflikData("Biaya admin untuk transaksi ini sudah ada");
+      await db.finTransaksi.create({ data: dataAdm });
+    })
+  );
+  if (gagalAdm) return gagalAdm;
   await logFinActivity(me.id, "addBiayaAdmin", `${tx.id} ${fee}`);
   return { ok: true };
 }
@@ -1910,6 +1941,7 @@ export async function realisasiMassal(me: FinActor, p: FinParams): Promise<FinRe
   const gagalMassal = await denganKlaim(() =>
     prisma.$transaction(async (db) => {
       if (txToCreate.length)
+        await pastikanNoBuktiBebas(db, txToCreate.map((r) => ({ id: String(r.id), noBukti: String(r.noBukti || "") })));
         await db.finTransaksi.createMany({ data: txToCreate });
       for (const u of itemUpdates) {
         await klaimItem(db, u.jejak, {

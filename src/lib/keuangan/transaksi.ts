@@ -2,7 +2,15 @@ import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { fromFinRole, hashPassword, toFinRole, verifyPassword } from "@/lib/auth";
 import type { FinActor, FinParams, FinResult } from "./context";
-import { getUserDisplayMaps, listDapurRows, logFinActivity, siapkanNoBuktiDb } from "./context";
+import {
+  getUserDisplayMaps,
+  listDapurRows,
+  logFinActivity,
+  NoBuktiBentrok,
+  pastikanNoBuktiBebas,
+  siapkanNoBuktiDb,
+  tulisBukuKas,
+} from "./context";
 import {
   BIAYA_ADMIN_MAX,
   BIAYA_ADMIN_PREFIX,
@@ -134,7 +142,11 @@ export async function updateTransaksi(me: FinActor, p: FinParams): Promise<FinRe
       kategori = String(p.kategori);
     }
 
-    await prisma.finTransaksi.update({
+    const gagalRealisasi = await tulisBukuKas(async (db) => {
+      if (normNB(noBuktiFinal) !== normNB(tx.noBukti)) {
+        await pastikanNoBuktiBebas(db, [{ id, noBukti: noBuktiFinal }]);
+      }
+      await db.finTransaksi.update({
       where: { id },
       data: {
         tanggal: p.tanggal !== undefined ? String(p.tanggal).substring(0, 10) : tx.tanggal,
@@ -146,12 +158,18 @@ export async function updateTransaksi(me: FinActor, p: FinParams): Promise<FinRe
           ? { buktiUrl: String(p.bukti_url) }
           : {}),
       },
+      });
     });
+    if (gagalRealisasi) return gagalRealisasi;
     await logFinActivity(me.id, "updateTransaksi(realisasi)", id);
     return { ok: true };
   }
 
-  await prisma.finTransaksi.update({
+  const gagalUbah = await tulisBukuKas(async (db) => {
+    if (normNB(noBuktiFinal) !== normNB(tx.noBukti)) {
+      await pastikanNoBuktiBebas(db, [{ id, noBukti: noBuktiFinal }]);
+    }
+    await db.finTransaksi.update({
     where: { id },
     data: {
       tanggal: p.tanggal !== undefined ? String(p.tanggal).substring(0, 10) : tx.tanggal,
@@ -169,7 +187,9 @@ export async function updateTransaksi(me: FinActor, p: FinParams): Promise<FinRe
         ? { buktiUrl: String(p.bukti_url) }
         : {}),
     },
+    });
   });
+  if (gagalUbah) return gagalUbah;
   await logFinActivity(me.id, "updateTransaksi", id);
   return { ok: true };
 }
@@ -651,6 +671,7 @@ async function jalankanKlaim(
   } catch (e) {
     if (e instanceof SudahDiputuskan)
       return { ok: false, error: "Sudah diputuskan sebelumnya" };
+    if (e instanceof NoBuktiBentrok) return { ok: false, error: e.message };
     if (e instanceof TxBerubah) {
       return {
         ok: false,
@@ -708,6 +729,7 @@ export async function decideTxChange(
     }
 
     if (req.aksi === "EDIT") {
+      let noBuktiBaru: string | undefined;
       if (dataBaru.no_bukti !== undefined) {
         const nb = await siapkanNoBuktiDb(
           dataBaru.no_bukti,
@@ -721,6 +743,8 @@ export async function decideTxChange(
             error: `${nb.error} Tolak pengajuan ini dan minta akuntan mengajukan ulang.`,
           };
         }
+        // Simpan nomor hasil validasi (bisa nomor otomatis), bukan teks mentah (temuan 67).
+        noBuktiBaru = nb.value || "";
       }
       const gagal = await jalankanKlaim(async (db) => {
         await klaimPerubahan(db);
@@ -739,15 +763,16 @@ export async function decideTxChange(
         ) {
           throw new TxBerubah();
         }
+        if (noBuktiBaru !== undefined) {
+          await pastikanNoBuktiBebas(db, [{ id: tx.id, noBukti: noBuktiBaru }]);
+        }
         await db.finTransaksi.update({
           where: { id: tx.id },
           data: {
             ...(dataBaru.tanggal !== undefined
               ? { tanggal: String(dataBaru.tanggal) }
               : {}),
-            ...(dataBaru.no_bukti !== undefined
-              ? { noBukti: String(dataBaru.no_bukti) }
-              : {}),
+            ...(noBuktiBaru !== undefined ? { noBukti: noBuktiBaru } : {}),
             ...(dataBaru.jenis !== undefined
               ? { jenis: String(dataBaru.jenis) }
               : {}),
