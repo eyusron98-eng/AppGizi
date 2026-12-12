@@ -43,7 +43,7 @@ export async function PATCH(request: Request) {
     const dbUser = await prisma.user.findUnique({
       where: { id: session.userId },
       include: {
-        sppg: { select: { id: true, name: true } },
+        sppg: { select: { id: true, name: true, finDapurId: true } },
         kitchen: { select: { id: true, name: true } },
       },
     });
@@ -83,11 +83,14 @@ export async function PATCH(request: Request) {
 
     const refreshedSession: SessionUser = {
       userId: updated.id,
+      legacyUserId: updated.legacyUserId ?? null,
+      username: updated.username ?? null,
       name: updated.name,
       email: updated.email,
       role: updated.role,
       sppgId: dbUser.sppg?.id || null,
       sppgName: dbUser.sppg?.name || null,
+      finDapurId: dbUser.sppg?.finDapurId ?? null,
       kitchenId: dbUser.kitchen?.id || null,
       kitchenName: dbUser.kitchen?.name || null,
     };
