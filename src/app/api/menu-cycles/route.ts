@@ -103,6 +103,19 @@ export async function POST(request: Request) {
     if (diLuarSppg(user, d.sppgId)) {
       return NextResponse.json({ error: "Tidak dapat membuat siklus menu untuk SPPG lain" }, { status: 403 });
     }
+    // Resep di siklus harus resep umum atau milik SPPG siklus itu. Admin pusat melihat resep
+    // semua SPPG, jadi tanpa pemeriksaan ini resep SPPG lain bisa ikut tersimpan
+    // (review keenam, recipes/route.ts:38).
+    const idResep = [...new Set(d.items.map((it) => it.recipeId))];
+    const resepSah = await prisma.recipe.count({
+      where: { id: { in: idResep }, isActive: true, OR: [{ sppgId: null }, { sppgId: d.sppgId }] },
+    });
+    if (resepSah !== idResep.length) {
+      return NextResponse.json(
+        { error: "Ada resep yang tidak tersedia untuk SPPG ini. Muat ulang daftar resep, lalu pilih lagi." },
+        { status: 400 }
+      );
+    }
 
     const cycle = await prisma.menuCycle.create({
       data: {

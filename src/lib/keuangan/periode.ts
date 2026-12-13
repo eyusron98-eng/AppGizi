@@ -2,6 +2,7 @@ import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import type { FinActor, FinParams, FinResult } from "./context";
 import { kunciRuangNomor, listDapurRows, logFinActivity, ruangDapur } from "./context";
+import { ikatBerkasUnggahanSendiri } from "./berkas-ikat";
 import {
   bacaRincian,
   idUnik,
@@ -746,6 +747,7 @@ export async function addVATopup(me: FinActor, p: FinParams): Promise<FinResult>
         buktiUrl: bukti,
       },
     });
+    if (bukti) await ikatBerkasUnggahanSendiri(db, me, bukti, dapurId);
     return per;
   });
   if (!periode) return { ok: false, error: "Tanggal di luar periode aktif" };

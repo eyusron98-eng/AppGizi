@@ -204,8 +204,9 @@ function fetchApiRaw(action, params) {
     } catch (e) { return { ok: false, error: "Koneksi gagal: " + e.message }; }
   });
 }
-async function api(action, params) {
+async function api(action, params, ulang) {
   params = params || {};
+  ulang = ulang || 0;
   const ttl = READ_CACHE_TTL[action] || 0;
   const key = ttl ? apiCacheKey(action, params) : '';
   if (ttl) {
@@ -235,9 +236,14 @@ async function api(action, params) {
     _apiInflight[key] = req;
     const out = await req;
     if (_apiInflight[key] === req) delete _apiInflight[key];
+    // Galat (misalnya sesi berakhir) dikembalikan apa adanya: keluar sesi juga membersihkan cache,
+    // jadi membaca ulang di sini akan berputar terus (review keenam, KeuanganWorkspace:238).
+    if (!out || !out.ok) return out;
     if (gen !== _apiGen) {
-      // Ada aksi ubah selama bacaan ini berjalan: hasilnya mungkin usang, jadi baca ulang.
-      return api(action, params);
+      // Ada aksi ubah selama bacaan ini berjalan: hasilnya mungkin usang, jadi baca ulang sekali-dua.
+      // Sesudah batas itu hasil dikembalikan tanpa disimpan ke cache.
+      if (ulang < 2) return api(action, params, ulang + 1);
+      return out;
     }
     if (out && out.ok) { _apiCache[key] = { t: Date.now(), v: out }; scheduleApiCacheSave(); }
     return out;

@@ -29,14 +29,28 @@ npm test
 npm run dev
 ```
 
-## Akun RBAC Bawaan (Kata Sandi: `password123`)
+## Akun Demo dan Admin Pertama
+Seed ikut berjalan di build produksi, dan repo ini publik, jadi seed **tidak** membuat akun
+apa pun kecuali `SEED_DEMO_PASSWORD` diatur (minimal 12 karakter). Akun yang sudah ada tidak
+pernah diubah oleh seed.
+
+- **Lokal:** atur `SEED_DEMO_PASSWORD` di `.env`, lalu jalankan `npm run db:seed`. Semua akun
+  di bawah memakai kata sandi itu.
+- **Produksi baru (database kosong):** belum ada admin yang bisa masuk. Untuk membuat admin
+  pertama, jalankan seed sekali dari komputer sendiri terhadap database produksi dengan
+  `SEED_DEMO_PASSWORD` sementara, masuk sebagai `admin@appgizi.id`, segera ganti kata
+  sandinya, nonaktifkan akun demo lain lewat menu Pengguna di Modul Keuangan, dan jangan simpan
+  `SEED_DEMO_PASSWORD` di pengaturan Vercel.
+
 | Role | Email | Cakupan |
 | :--- | :--- | :--- |
-| Admin Pusat | `admin@appgizi.id` | Seluruh 4 SPPG & Master |
-| Kepala SPPG | `kepala.cipaku@appgizi.id` | SPPG Cipaku 2 |
+| Admin Pusat | `admin@appgizi.id` | Seluruh SPPG & Master |
+| PIC Dapur | `pic.cipaku@appgizi.id` | SPPG Cipaku 2 |
 | Ahli Gizi (AG) | `ag.cipaku@appgizi.id` | SPPG Cipaku 2 |
 | Ahli Gizi (AG) | `ag.cipeujeuh@appgizi.id` | SPPG Cipeujeuh 2 |
 | Ahli Gizi (AG) | `ag.mekarsari@appgizi.id` | SPPG Mekarsari |
 | Ahli Gizi (AG) | `ag.sukamukti@appgizi.id` | SPPG Sukamukti |
 | Operator Dapur | `dapur.cipaku@appgizi.id` | Dapur Cipaku 2 |
 | Auditor | `auditor@appgizi.id` | Read-only Pusat |
+
+Mengubah peran sebuah akun membuat sesi akun itu berakhir; pemiliknya perlu masuk lagi.

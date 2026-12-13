@@ -22,7 +22,11 @@ export function bolehBukaBerkas(o: {
   const rujukan = new Set(o.dapurRujukan);
   if (o.dapurArsipKwitansi !== null) rujukan.add(o.dapurArsipKwitansi);
   let pemilik: string | null = null;
-  if (o.asal?.dapurId) pemilik = o.asal.dapurId;
+  // Berkas yang punya catatan asal hanya mengikuti catatan itu. Catatan tanpa dapur (unggahan
+  // peran lintas dapur yang belum diikat) tidak boleh "dimiliki" lewat rujukan, karena URL-nya
+  // bisa ditempel di transaksi dapur mana pun (review keenam, dokumen.ts:64). Penarikan dari
+  // rujukan hanya untuk berkas lama tanpa catatan asal.
+  if (o.asal) pemilik = o.asal.dapurId || null;
   else if (o.dapurArsipKwitansi !== null) pemilik = o.dapurArsipKwitansi;
   else if (rujukan.size === 1 && o.rujukanLengkap !== false) pemilik = [...rujukan][0];
 

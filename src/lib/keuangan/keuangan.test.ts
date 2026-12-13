@@ -106,6 +106,13 @@ test("berkas: URL tempelan tidak membuka berkas dapur lain", () => {
   assert.equal(bolehBukaBerkas({ ...dasar, peran: "aslap", asal: { userId: "U-B", dapurId: "D001" }, dapurRujukan: ["D001"] }), false);
   assert.equal(bolehBukaBerkas({ ...dasar, peran: "admin", dapur: null, asal: null, dapurRujukan: ["D002"] }), true);
   assert.equal(bolehBukaBerkas({ ...dasar, peran: "admin", dapur: null, asal: null, dapurRujukan: [] }), false);
+  // Unggahan admin yang belum diikat ke dapur: URL-nya ditempel di transaksi D001 oleh akuntan
+  // D001 tidak menjadikan berkas itu milik D001 (review keenam, dokumen.ts:64).
+  assert.equal(bolehBukaBerkas({ ...dasar, asal: { userId: "U-ADM", dapurId: "" }, dapurRujukan: ["D001"] }), false);
+  assert.equal(
+    bolehBukaBerkas({ ...dasar, peran: "admin", dapur: null, asal: { userId: "U-ADM", dapurId: "" }, dapurRujukan: [] }),
+    true,
+  );
 });
 
 test("berkas: berkas lama dengan rujukan dua dapur dalam satu tabel ditolak", () => {

@@ -137,6 +137,10 @@ export async function loadCurrentSessionUser(token: SessionUser): Promise<Sessio
     },
   });
   if (!user || !user.isActive) return null;
+  // Proxy memutuskan akses modul dari peran di cookie. Bila peran akun sudah diubah sejak
+  // masuk, sesi lama tidak berlaku lagi supaya peran lama tidak terus membuka modul yang
+  // sudah dicabut (review keenam, arsitektur: PIC dipindah ke peran khusus Keuangan).
+  if (token.role !== user.role) return null;
   return {
     userId: user.id,
     legacyUserId: user.legacyUserId ?? null,

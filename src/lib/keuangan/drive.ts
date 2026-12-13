@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import crypto from "node:crypto";
 import { SignJWT, importPKCS8 } from "jose";
+import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { parseServiceAccountFromEnv } from "@/lib/google-cli";
 import { nowTimestamp } from "./constants";
@@ -368,15 +369,26 @@ export async function getAssetBatch(keys: string[]): Promise<Record<string, stri
             // Berkas pengganti belum punya salinan: ambil sekali lagi dengan revisinya sendiri
             // (review kelima, drive.ts:361). Aset yang dicabut tetap null.
             const ulang = await downloadDriveFileAsDataUrl(kini.driveFileId, kini.mimeType || "image/png");
-            if (ulang) {
-              await prisma.finAsset
-                .updateMany({
-                  where: { key: k, updatedAt: kini.updatedAt, driveFileId: kini.driveFileId, dataUrl: "" },
-                  data: { dataUrl: ulang },
-                })
-                .catch(() => ({ count: 0 }));
+            if (!ulang) {
+              out[k] = null;
+              return;
             }
-            out[k] = ulang;
+            const r2 = await prisma.finAsset
+              .updateMany({
+                where: { key: k, updatedAt: kini.updatedAt, driveFileId: kini.driveFileId, dataUrl: "" },
+                data: { dataUrl: ulang },
+              })
+              .catch(() => ({ count: 0 }));
+            if (r2.count === 1) {
+              out[k] = ulang;
+              return;
+            }
+            // Aset berubah lagi atau dicabut selama unduhan kedua: jangan sajikan unduhan itu
+            // kecuali barisnya masih menunjuk berkas yang sama (review keenam, drive.ts:379).
+            const akhir = await prisma.finAsset
+              .findUnique({ where: { key: k }, select: { dataUrl: true, driveFileId: true } })
+              .catch(() => null);
+            out[k] = !akhir ? null : akhir.dataUrl || (akhir.driveFileId === kini.driveFileId ? ulang : null);
             return;
           }
           out[k] = !kini ? null : kini.dataUrl || (kini.driveFileId === rec.driveFileId ? dataUrl : null);
@@ -399,8 +411,11 @@ export async function getExistingAssetKeys(prefix?: string): Promise<Set<string>
 }
 
 /** Versi tiap aset (waktu ubah + berkas Drive), untuk tahu kapan arsip cetak perlu dibuat ulang. */
-export async function getAssetVersions(prefix?: string): Promise<Map<string, string>> {
-  const rows = await prisma.finAsset.findMany({
+export async function getAssetVersions(
+  prefix?: string,
+  db: Pick<Prisma.TransactionClient, "finAsset"> = prisma,
+): Promise<Map<string, string>> {
+  const rows = await db.finAsset.findMany({
     where: prefix ? { key: { startsWith: prefix } } : undefined,
     select: { key: true, updatedAt: true, driveFileId: true },
   });

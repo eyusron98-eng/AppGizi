@@ -28,6 +28,7 @@ import {
   rupiah,
 } from "./constants";
 import { driveFileIdDari, getExistingAssetKeys, lupakanAsetMemori } from "./drive";
+import { ikatBerkasUnggahanSendiri } from "./berkas-ikat";
 import { mapPengajuanItem, mapPeriode, mapTx, type PeriodeDto, type TxDto } from "./periode";
 
 export function lpdhDapur(me: FinActor, dapur?: unknown): string | null {
@@ -497,6 +498,11 @@ export async function getRelawanTetap(me: FinActor, p: FinParams): Promise<FinRe
     where: { dapurId, jenis: "RELAWAN" },
     orderBy: { nama: "asc" },
   });
+  // Versi dihitung dari upah, jadi peran yang upahnya disamarkan (aslap) tidak menerimanya:
+  // hash pendek bisa ditebak ulang untuk menemukan nominal (review keenam, lpdh.ts:514).
+  // Peran itu memang tidak bisa menyimpan daftar ini.
+  const versiUntuk = (rows: Parameters<typeof versiRelawan>[0]) =>
+    bisaIsiLPDH(me) ? versiRelawan(rows) : undefined;
   if (dp.length) {
     return {
       ok: true,
@@ -511,7 +517,7 @@ export async function getRelawanTetap(me: FinActor, p: FinParams): Promise<FinRe
           hadir: x.aktif,
         }))),
         sumber: "tetap",
-        versi: versiRelawan(dp),
+        versi: versiUntuk(dp),
       },
     };
   }
@@ -524,7 +530,7 @@ export async function getRelawanTetap(me: FinActor, p: FinParams): Promise<FinRe
       data: {
         rows: samarkanUpah(me, bacaJson<RelawanRow[]>(legacy.dataJson) || []),
         sumber: "tetap",
-        versi: versiRelawan([]),
+        versi: versiUntuk([]),
       },
     };
   }
@@ -537,7 +543,7 @@ export async function getRelawanTetap(me: FinActor, p: FinParams): Promise<FinRe
     data: {
       rows: samarkanUpah(me, (bacaJson<RelawanRow[]>(last?.dataJson) || []).map((r) => ({ ...r, hadir: true }))),
       sumber: last ? "dari pembayaran terakhir" : "baru",
-      versi: versiRelawan([]),
+      versi: versiUntuk([]),
     },
   };
 }
@@ -647,13 +653,16 @@ export async function saveTopupLPDH(me: FinActor, p: FinParams): Promise<FinResu
   if (bukti && !/^https:\/\//.test(bukti)) {
     return { ok: false, error: "Link bukti terima harus diawali https://" };
   }
-  await prisma.finVATopup.update({
-    where: { id: t.id },
-    data: {
-      noSp2d: String(p.no_sp2d || "").trim(),
-      noKuitansi: String(p.no_kuitansi || "").trim(),
-      buktiUrl: bukti,
-    },
+  await prisma.$transaction(async (db) => {
+    await db.finVATopup.update({
+      where: { id: t.id },
+      data: {
+        noSp2d: String(p.no_sp2d || "").trim(),
+        noKuitansi: String(p.no_kuitansi || "").trim(),
+        buktiUrl: bukti,
+      },
+    });
+    if (bukti) await ikatBerkasUnggahanSendiri(db, me, bukti, t.dapurId);
   });
   await logFinActivity(me.id, "saveTopupLPDH", t.id);
   return { ok: true };

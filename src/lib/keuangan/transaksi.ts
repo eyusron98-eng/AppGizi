@@ -32,6 +32,7 @@ import {
   rupiah,
 } from "./constants";
 import { mapPeriode, mapTx, readAllPeriodeDb, type TxDto } from "./periode";
+import { ikatBerkasUnggahanSendiri } from "./berkas-ikat";
 
 function txSnapshot(t: TxDto) {
   return {
@@ -192,6 +193,7 @@ export async function updateTransaksi(me: FinActor, p: FinParams): Promise<FinRe
       if (Object.keys(ubahRealisasi).length) {
         await db.finTransaksi.update({ where: { id }, data: ubahRealisasi });
       }
+      if (ubahRealisasi.buktiUrl) await ikatBerkasUnggahanSendiri(db, me, ubahRealisasi.buktiUrl, kini.dapurId);
     });
     if (gagalRealisasi) return gagalRealisasi;
     await logFinActivity(me.id, "updateTransaksi(realisasi)", id);
@@ -221,6 +223,7 @@ export async function updateTransaksi(me: FinActor, p: FinParams): Promise<FinRe
     if (gantiNoBukti) {
       await pastikanNoBuktiBebas(db, [{ id, noBukti: noBuktiFinal }]);
     }
+    if (ubah.buktiUrl) await ikatBerkasUnggahanSendiri(db, me, ubah.buktiUrl, kini.dapurId);
     if (Object.keys(ubah).length) {
       await db.finTransaksi.update({ where: { id }, data: ubah });
     }

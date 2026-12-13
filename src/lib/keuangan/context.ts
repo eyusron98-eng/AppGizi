@@ -29,6 +29,9 @@ export type FinParams = Record<string, unknown>;
 export function resolveFinActor(session: SessionUser, params: FinParams): FinActor | null {
   const finRole = toFinRole(session.role);
   if (!finRole) return null;
+  // Auditor berlingkup satu SPPG tidak dipetakan ke "yayasan" (baca semua dapur);
+  // lihat api/keuangan/route.ts (review keenam, arsitektur).
+  if (session.role === "AUDITOR" && session.sppgId) return null;
 
   const base: FinActor = {
     id: session.legacyUserId || session.userId,
@@ -75,8 +78,11 @@ export async function logFinActivity(userId: string, action: string, reference =
   }
 }
 
-export async function listDapurRows() {
-  const sppgs = await prisma.sppg.findMany({
+// Pembaca opsional: di dalam transaksi interaktif, pakai klien transaksi supaya tidak
+// meminjam koneksi kedua dari pool (review keenam, dokumen.ts:1097).
+type DbBaca = Pick<Prisma.TransactionClient, "sppg" | "user">;
+export async function listDapurRows(db: DbBaca = prisma) {
+  const sppgs = await db.sppg.findMany({
     where: { finDapurId: { not: null } },
     orderBy: { finDapurId: "asc" },
   });
@@ -91,8 +97,8 @@ export async function listDapurRows() {
   }));
 }
 
-export async function getUserDisplayMaps() {
-  const users = await prisma.user.findMany({
+export async function getUserDisplayMaps(db: DbBaca = prisma) {
+  const users = await db.user.findMany({
     select: { id: true, legacyUserId: true, name: true, role: true, isActive: true, sppg: { select: { finDapurId: true } } },
   });
   const names: Record<string, string> = {};
@@ -119,9 +125,10 @@ export async function getUserDisplayMaps() {
 
 export async function findActiveDapurUser(
   dapurId: string,
-  finRole: LegacyFinRole
+  finRole: LegacyFinRole,
+  db: DbBaca = prisma,
 ): Promise<{ id: string; nama: string } | null> {
-  const { list } = await getUserDisplayMaps();
+  const { list } = await getUserDisplayMaps(db);
   const hit = list.find((u) => u.role === finRole && u.dapur === dapurId && u.aktif);
   return hit ? { id: hit.id, nama: hit.nama } : null;
 }

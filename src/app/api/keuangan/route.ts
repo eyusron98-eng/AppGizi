@@ -17,6 +17,15 @@ async function handle(action: string, params: FinParams) {
       { status: 403 }
     );
   }
+  // Auditor yang ditugaskan ke satu SPPG dipetakan ke peran Keuangan "yayasan" (baca semua
+  // dapur). Sampai ada peran baca-saja per dapur, akses Keuangan untuk auditor berlingkup
+  // ditutup supaya tidak membaca dapur lain (review keenam, arsitektur).
+  if (session.role === "AUDITOR" && session.sppgId) {
+    return NextResponse.json(
+      { ok: false, error: "Auditor yang ditugaskan ke satu SPPG belum punya akses Modul Keuangan. Hubungi admin." },
+      { status: 403 }
+    );
+  }
   const actor = resolveFinActor(session, params);
   if (!actor) {
     return NextResponse.json(

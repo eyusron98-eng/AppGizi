@@ -326,18 +326,18 @@ async function konteksKwDb(
   db: DbKw = prisma,
 ): Promise<KwContext> {
   const [assetVer, logoVer, ident, akn, pic, aslap, kw, files, txRaw, dapurs] = await Promise.all([
-    getAssetVersions("TTD_"),
-    getAssetVersions(LOGO_KEY),
+    getAssetVersions("TTD_", db),
+    getAssetVersions(LOGO_KEY, db),
     db.finIdentitasLPDH.findUnique({ where: { dapurId } }),
-    findActiveDapurUser(dapurId, "akuntan"),
-    findActiveDapurUser(dapurId, "pic"),
-    findActiveDapurUser(dapurId, "aslap"),
+    findActiveDapurUser(dapurId, "akuntan", db),
+    findActiveDapurUser(dapurId, "pic", db),
+    findActiveDapurUser(dapurId, "aslap", db),
     db.finKwitansiHarian.findMany({ where: { dapurId, tanggal }, orderBy: { seq: "asc" } }),
     db.finKwitansiFile.findMany({ where: { dapurId, tanggal } }),
     txHari
       ? Promise.resolve(null)
       : db.finTransaksi.findMany({ where: { dapurId, tanggal } }),
-    listDapurRows(),
+    listDapurRows(db),
   ]);
 
   const assetKeys = new Set(assetVer.keys());
@@ -625,6 +625,44 @@ function asetGagalDimuat(
   return keys.some((key) => assetVer.has(key) && !gambar[key]);
 }
 
+/**
+ * Aset yang ikut membentuk versi satu jenis kwitansi (lihat sigKwitansi). Gagal memuat
+ * tanda tangan penerima Relawan tidak boleh mengosongkan versi Kader atau Insentif
+ * (review keenam, dokumen.ts:724).
+ */
+function kunciAsetJenis(k: KwContext, jenis: string): string[] {
+  const keys = [LOGO_KEY, `TTD_KEPALA_${k.dapurId}`];
+  if (k.akn) keys.push(`TTD_${k.akn.id}`);
+  if (k.pic) keys.push(`TTD_${k.pic.id}`);
+  if (jenis === "INSENTIF") return keys;
+  for (const x of k.kw) {
+    if (x.jenis !== jenis) continue;
+    if (x.pengganti) {
+      // Penanda paraf yang tercatat dipakai; selain itu tanda tangan aslap dapur.
+      if (x.parafBy && k.assetKeys.has(`TTD_${x.parafBy}`)) keys.push(`TTD_${x.parafBy}`);
+      else if (k.aslap) keys.push(`TTD_${k.aslap.id}`);
+    } else {
+      keys.push(`TTD_P_${x.penerimaId}`);
+    }
+  }
+  return keys;
+}
+
+/** Versi per jenis; dikosongkan untuk jenis yang asetnya tercatat tetapi gagal dimuat. */
+function versiPerJenis(
+  k: KwContext,
+  jenisList: string[],
+  gambar: Record<string, string | null>,
+): Record<string, string> {
+  return Object.fromEntries(
+    jenisList.map((j) => {
+      // Hanya aset yang memang diambil untuk respons ini yang dinilai.
+      const keys = kunciAsetJenis(k, j).filter((key) => key in gambar);
+      return [j, asetGagalDimuat(keys, gambar, k.assetVer) ? "" : sigKwitansi(k, j)];
+    }),
+  );
+}
+
 export async function getKwitansiCetak(me: FinActor, p: FinParams): Promise<FinResult> {
   if (!bisaIsiLPDH(me)) return { ok: false, error: "Hanya PIC, akuntan, atau admin" };
   const dapurId = lpdhDapur(me, p.dapur);
@@ -721,10 +759,7 @@ export async function getKwitansiCetak(me: FinActor, p: FinParams): Promise<FinR
   // Versi tiap jenis dikirim balik saat PDF disimpan; arsip hanya diterima bila masih sama.
   // Bila ada tanda tangan atau logo tercatat yang gagal dibaca, versi dikosongkan: PDF tetap
   // bisa dicetak, tetapi tidak diarsipkan sebagai PDF terkini (review kelima, dokumen.ts:606).
-  const gagalAset = asetGagalDimuat([...ttdKeys, LOGO_KEY], { ...ttdMap, [LOGO_KEY]: logo }, k.assetVer);
-  const versi = Object.fromEntries(
-    JENIS_KW_FILE.filter(mau).map((j) => [j, gagalAset ? "" : sigKwitansi(k, j)]),
-  );
+  const versi = versiPerJenis(k, JENIS_KW_FILE.filter(mau), { ...ttdMap, [LOGO_KEY]: logo });
   return {
     ok: true,
     data: {
@@ -1130,9 +1165,10 @@ export async function terbitkanKwitansi(me: FinActor, p: FinParams): Promise<Fin
   const [ttdMap, logo] = await Promise.all([getAssetBatch(ttdKeys), getAssetDataUrl(LOGO_KEY)]);
   // Tanda tangan tercatat yang gagal dibaca: PDF boleh dicetak, tetapi tidak diarsipkan
   // sebagai PDF terkini (review kelima, dokumen.ts:606).
-  const gagalAset = asetGagalDimuat([...ttdKeys, LOGO_KEY], { ...ttdMap, [LOGO_KEY]: logo }, kt.assetVer);
-  const versi = Object.fromEntries(
-    JENIS_KW_FILE.filter((j) => j !== "INSENTIF").map((j) => [j, gagalAset ? "" : sigKwitansi(kt, j)]),
+  const versi = versiPerJenis(
+    kt,
+    JENIS_KW_FILE.filter((j) => j !== "INSENTIF"),
+    { ...ttdMap, [LOGO_KEY]: logo },
   );
   const rows = hasil.map(({ paraf_by, ...h }) => ({
     ...h,
