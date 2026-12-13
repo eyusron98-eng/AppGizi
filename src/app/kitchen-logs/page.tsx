@@ -14,6 +14,9 @@ import {
   X,
   Pencil,
   Camera,
+  MessageCircle,
+  Check,
+  ExternalLink,
 } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
 import { ComplianceBadge, LogStatusBadge } from "@/components/StatusBadge";
@@ -24,6 +27,11 @@ import {
   type WeightInputMode,
 } from "@/lib/nutrition-engine";
 import { compressImageFileToDataUrl } from "@/lib/image-utils";
+import {
+  buildWhatsAppShareUrl,
+  copyTextToClipboard,
+  formatWaNutritionFromLogs,
+} from "@/lib/whatsapp-format";
 
 interface KitchenOption {
   id: string;
@@ -152,6 +160,8 @@ export default function KitchenLogsPage() {
   const [editFoodSearch, setEditFoodSearch] = useState("");
   const [editSaving, setEditSaving] = useState(false);
   const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [waCopiedLogId, setWaCopiedLogId] = useState<string | null>(null);
+  const [waLastText, setWaLastText] = useState("");
 
   // Create form state
   const [kitchenId, setKitchenId] = useState("");
@@ -1277,50 +1287,87 @@ export default function KitchenLogsPage() {
               )}
             </div>
 
-            {(canVerify || canEditDeleteVerified) && (
-              <div className="px-4 sm:px-6 py-3 border-t border-[#dfe5de] bg-[#f9faf8] flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-2">
-                  {(canEditDeleteVerified || detailLog.status !== "VERIFIED") && (
+            <div className="px-4 sm:px-6 py-3 border-t border-[#dfe5de] bg-[#f9faf8] flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={async () => {
+                    const dateKey = detailLog.logDate.slice(0, 10);
+                    const sameDayLogs = logs.filter(
+                      (x) =>
+                        x.logDate.slice(0, 10) === dateKey &&
+                        x.kitchen.id === detailLog.kitchen.id
+                    );
+                    const text = formatWaNutritionFromLogs(
+                      sameDayLogs.length > 0 ? sameDayLogs : [detailLog]
+                    );
+                    if (!text) return;
+                    await copyTextToClipboard(text);
+                    setWaLastText(text);
+                    setWaCopiedLogId(detailLog.id);
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-[#25D366]/60 bg-[#ebfdf2] hover:bg-[#d8f9e5] px-3.5 py-2 text-xs font-semibold text-[#116434] cursor-pointer"
+                >
+                  {waCopiedLogId === detailLog.id ? (
                     <>
-                      <button
-                        type="button"
-                        onClick={() => openEditModal(detailLog)}
-                        className="inline-flex items-center gap-1.5 rounded-xl border border-amber-300 bg-amber-50 hover:bg-amber-100 px-3.5 py-2 text-xs font-semibold text-amber-900 cursor-pointer"
-                      >
-                        <Pencil className="h-3.5 w-3.5" /> Edit Catatan
-                      </button>
-                      <button
-                        type="button"
-                        disabled={deletingId === detailLog.id}
-                        onClick={() => handleDeleteLog(detailLog)}
-                        className="inline-flex items-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50 hover:bg-rose-100 px-3.5 py-2 text-xs font-semibold text-rose-800 cursor-pointer"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" /> Hapus
-                      </button>
+                      <Check className="h-3.5 w-3.5 text-[#15803d]" /> Tersalin WA
+                    </>
+                  ) : (
+                    <>
+                      <MessageCircle className="h-3.5 w-3.5 text-[#16a34a]" /> Salin WA
                     </>
                   )}
-                </div>
-
-                {canVerify && detailLog.status !== "VERIFIED" && (
-                  <div className="flex items-center gap-2">
+                </button>
+                {waCopiedLogId === detailLog.id && waLastText && (
+                  <a
+                    href={buildWhatsAppShareUrl(waLastText)}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 rounded-xl bg-[#16a34a] hover:bg-[#15803d] px-3 py-2 text-xs font-bold text-white"
+                  >
+                    Buka WA <ExternalLink className="h-3 w-3" />
+                  </a>
+                )}
+                {(canEditDeleteVerified || detailLog.status !== "VERIFIED") && (
+                  <>
                     <button
                       type="button"
-                      onClick={() => handleVerify(detailLog.id, "REJECTED")}
+                      onClick={() => openEditModal(detailLog)}
+                      className="inline-flex items-center gap-1.5 rounded-xl border border-amber-300 bg-amber-50 hover:bg-amber-100 px-3.5 py-2 text-xs font-semibold text-amber-900 cursor-pointer"
+                    >
+                      <Pencil className="h-3.5 w-3.5" /> Edit Catatan
+                    </button>
+                    <button
+                      type="button"
+                      disabled={deletingId === detailLog.id}
+                      onClick={() => handleDeleteLog(detailLog)}
                       className="inline-flex items-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50 hover:bg-rose-100 px-3.5 py-2 text-xs font-semibold text-rose-800 cursor-pointer"
                     >
-                      <XCircle className="h-4 w-4" /> Minta Revisi
+                      <Trash2 className="h-3.5 w-3.5" /> Hapus
                     </button>
-                    <button
-                      type="button"
-                      onClick={() => handleVerify(detailLog.id, "VERIFIED")}
-                      className="inline-flex items-center gap-1.5 rounded-xl bg-[#0f5132] hover:bg-[#0b3d26] px-4 py-2 text-xs font-semibold text-white cursor-pointer"
-                    >
-                      <CheckCircle2 className="h-4 w-4" /> Verifikasi &amp; Setujui
-                    </button>
-                  </div>
+                  </>
                 )}
               </div>
-            )}
+
+              {canVerify && detailLog.status !== "VERIFIED" && (
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => handleVerify(detailLog.id, "REJECTED")}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50 hover:bg-rose-100 px-3.5 py-2 text-xs font-semibold text-rose-800 cursor-pointer"
+                  >
+                    <XCircle className="h-4 w-4" /> Minta Revisi
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleVerify(detailLog.id, "VERIFIED")}
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-[#0f5132] hover:bg-[#0b3d26] px-4 py-2 text-xs font-semibold text-white cursor-pointer"
+                  >
+                    <CheckCircle2 className="h-4 w-4" /> Verifikasi &amp; Setujui
+                  </button>
+                </div>
+              )}
+            </div>
           </div>
         </div>
       )}

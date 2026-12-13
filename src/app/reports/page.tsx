@@ -9,8 +9,18 @@ import {
   BookOpen,
   Camera,
   AlertTriangle,
+  MessageCircle,
+  Copy,
+  Check,
+  X,
+  ExternalLink,
 } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
+import {
+  buildWhatsAppShareUrl,
+  copyTextToClipboard,
+  formatWaNutritionFromLogs,
+} from "@/lib/whatsapp-format";
 
 interface SppgOption {
   id: string;
@@ -172,6 +182,17 @@ export default function ReportsPage() {
   const [onlyVerified, setOnlyVerified] = useState(false);
   const [report, setReport] = useState<ReportResponse | null>(null);
   const [loading, setLoading] = useState(true);
+  const [waCopiedKey, setWaCopiedKey] = useState<string | null>(null);
+  const [waLastText, setWaLastText] = useState<string>("");
+  const [showWaPreview, setShowWaPreview] = useState(false);
+
+  async function handleCopyWa(logsToFormat: ReportResponse["logs"], key: string) {
+    const text = formatWaNutritionFromLogs(logsToFormat);
+    if (!text) return;
+    await copyTextToClipboard(text);
+    setWaLastText(text);
+    setWaCopiedKey(key);
+  }
 
   useEffect(() => {
     fetch("/api/sppg")
@@ -228,6 +249,23 @@ export default function ReportsPage() {
       subtitle="Laporan periodik berkop resmi MBG format Handbook PDF (foto, deskripsi, gizi lengkap & daftar bahan) serta export Excel (.xlsx)"
       actions={
         <>
+          <button
+            id="btn-copy-wa-report"
+            type="button"
+            disabled={!report || report.logs.length === 0}
+            onClick={() => report && handleCopyWa(report.logs, "ALL")}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-[#25D366]/60 bg-[#ebfdf2] hover:bg-[#d8f9e5] disabled:opacity-50 px-3.5 py-2 text-xs sm:text-sm font-semibold text-[#116434] transition-colors cursor-pointer"
+          >
+            {waCopiedKey === "ALL" ? (
+              <>
+                <Check className="h-4 w-4 text-[#15803d]" /> Tersalin WA
+              </>
+            ) : (
+              <>
+                <MessageCircle className="h-4 w-4 text-[#16a34a]" /> Salin WA
+              </>
+            )}
+          </button>
           <a
             id="btn-export-excel"
             href={excelHref}
@@ -246,6 +284,52 @@ export default function ReportsPage() {
         </>
       }
     >
+      {/* WhatsApp Copy Feedback Banner (hidden when printing) */}
+      {waLastText && (
+        <div className="no-print mb-4 rounded-2xl border border-[#25D366]/50 bg-[#f0fdf4] p-3.5 sm:p-4 space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2 text-xs sm:text-sm font-bold text-[#116434]">
+              <CheckCircle2 className="h-4 w-4 shrink-0 text-[#16a34a]" />
+              <span>Laporan gizi siap kirim WA berhasil disalin ke clipboard!</span>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setShowWaPreview((v) => !v)}
+                className="inline-flex items-center gap-1 rounded-lg border border-[#bbf7d0] bg-white hover:bg-[#ecfdf5] px-2.5 py-1.5 text-xs font-semibold text-[#116434] cursor-pointer"
+              >
+                <Copy className="h-3.5 w-3.5" /> {showWaPreview ? "Sembunyikan Teks" : "Lihat Teks"}
+              </button>
+              <a
+                href={buildWhatsAppShareUrl(waLastText)}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1.5 rounded-lg bg-[#16a34a] hover:bg-[#15803d] px-3 py-1.5 text-xs font-bold text-white transition-colors"
+              >
+                <MessageCircle className="h-3.5 w-3.5" /> Buka WhatsApp <ExternalLink className="h-3 w-3" />
+              </a>
+              <button
+                type="button"
+                onClick={() => {
+                  setWaLastText("");
+                  setWaCopiedKey(null);
+                  setShowWaPreview(false);
+                }}
+                aria-label="Tutup notifikasi salin WA"
+                className="p-1 rounded-lg text-[#166534] hover:bg-[#dcfce7] cursor-pointer"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+          </div>
+          {showWaPreview && (
+            <pre className="rounded-xl border border-[#bbf7d0] bg-white p-3 text-xs text-[#14211b] whitespace-pre-wrap font-sans leading-relaxed max-h-64 overflow-y-auto select-all">
+              {waLastText}
+            </pre>
+          )}
+        </div>
+      )}
+
       {/* Report Controls (hidden when printing) */}
       <div className="no-print bg-white rounded-2xl border border-[#dfe5de] p-3.5 sm:p-4 mb-5 sm:mb-6 space-y-3">
         <div className="grid grid-cols-2 lg:grid-cols-12 gap-2.5 sm:gap-3 items-end">
@@ -584,7 +668,7 @@ export default function ReportsPage() {
                           </span>
                           <span className="text-[11px] text-[#52635b]">• {l.kitchen.name}</span>
                         </div>
-                        <div className="flex items-center gap-2 text-[10.5px]">
+                        <div className="flex flex-wrap items-center gap-2 text-[10.5px]">
                           <span
                             className={`rounded-full px-2 py-0.5 font-bold ${
                               isBalita
@@ -597,6 +681,30 @@ export default function ReportsPage() {
                           <span className="font-num font-bold text-[#14211b]">
                             {l.portionsActual.toLocaleString("id-ID")} porsi
                           </span>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const dateKey = l.logDate.slice(0, 10);
+                              const sameDayLogs = report.logs.filter(
+                                (item) =>
+                                  item.logDate.slice(0, 10) === dateKey &&
+                                  item.kitchen.name === l.kitchen.name
+                              );
+                              handleCopyWa(sameDayLogs.length > 0 ? sameDayLogs : [l], `DAY-${dateKey}`);
+                            }}
+                            title="Salin nilai gizi hari ini (PB, PK, Balita) untuk WhatsApp"
+                            className="no-print inline-flex items-center gap-1 rounded-lg border border-[#25D366]/60 bg-[#ebfdf2] hover:bg-[#d8f9e5] px-2 py-0.5 text-[10.5px] font-bold text-[#116434] cursor-pointer"
+                          >
+                            {waCopiedKey === `DAY-${l.logDate.slice(0, 10)}` ? (
+                              <>
+                                <Check className="h-3 w-3 text-[#15803d]" /> Tersalin
+                              </>
+                            ) : (
+                              <>
+                                <MessageCircle className="h-3 w-3 text-[#16a34a]" /> Salin WA
+                              </>
+                            )}
+                          </button>
                         </div>
                       </div>
 
