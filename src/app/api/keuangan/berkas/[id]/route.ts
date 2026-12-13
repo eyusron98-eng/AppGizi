@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { canAccessKeuangan, getSessionUser } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { resolveFinActor } from "@/lib/keuangan/context";
-import { downloadDriveFile } from "@/lib/keuangan/drive";
+import { downloadDriveFile, driveFileIdDari } from "@/lib/keuangan/drive";
 
 /**
  * Sajikan berkas keuangan (bukti, nota, kuitansi, arsip kwitansi) hanya untuk peran dan
@@ -24,21 +24,35 @@ export async function GET(request: Request, ctx: { params: Promise<{ id: string 
   const me = resolveFinActor(session, {});
   if (!me) return NextResponse.json({ ok: false, error: "Akses ditolak" }, { status: 403 });
 
-  // Cari catatan yang merujuk berkas ini untuk mengetahui dapurnya.
-  const [tx, va, nota, kw, unggahSendiri] = await Promise.all([
-    prisma.finTransaksi.findFirst({ where: { buktiUrl: { contains: id } }, select: { dapurId: true } }),
-    prisma.finVATopup.findFirst({ where: { buktiUrl: { contains: id } }, select: { dapurId: true } }),
-    prisma.finPengajuanItem.findFirst({ where: { notaUrl: { contains: id } }, select: { dapurId: true } }),
-    prisma.finKwitansiFile.findFirst({
+  // Cari catatan yang merujuk berkas ini untuk mengetahui dapurnya. Pencarian "contains"
+  // hanya penyaring awal; kecocokan ditentukan oleh ID Drive yang persis sama (review ketiga).
+  const persis = <T extends { url: string }>(rows: T[]) => rows.find((r) => driveFileIdDari(r.url) === id);
+  const [txRows, vaRows, notaRows, kwRows, unggahSendiri] = await Promise.all([
+    prisma.finTransaksi
+      .findMany({ where: { buktiUrl: { contains: id } }, select: { dapurId: true, buktiUrl: true }, take: 20 })
+      .then((r) => r.map((x) => ({ dapurId: x.dapurId, url: x.buktiUrl }))),
+    prisma.finVATopup
+      .findMany({ where: { buktiUrl: { contains: id } }, select: { dapurId: true, buktiUrl: true }, take: 20 })
+      .then((r) => r.map((x) => ({ dapurId: x.dapurId, url: x.buktiUrl }))),
+    prisma.finPengajuanItem
+      .findMany({ where: { notaUrl: { contains: id } }, select: { dapurId: true, notaUrl: true }, take: 20 })
+      .then((r) => r.map((x) => ({ dapurId: x.dapurId, url: x.notaUrl }))),
+    prisma.finKwitansiFile.findMany({
       where: { OR: [{ fileId: id }, { url: { contains: id } }] },
-      select: { dapurId: true },
+      select: { dapurId: true, fileId: true, url: true },
+      take: 20,
     }),
     // Bukti yang baru diunggah tapi belum tersimpan di transaksi: boleh dilihat pengunggahnya.
+    // ID asli selalu di akhir catatan, jadi nama berkas buatan pengguna tidak bisa menirunya.
     prisma.finAuditLog.findFirst({
-      where: { userId: me.id, action: "uploadBukti", reference: { contains: `(${id})` } },
+      where: { userId: me.id, action: "uploadBukti", reference: { endsWith: `(${id})` } },
       select: { id: true },
     }),
   ]);
+  const tx = persis(txRows);
+  const va = persis(vaRows);
+  const nota = persis(notaRows);
+  const kw = kwRows.find((r) => r.fileId === id || driveFileIdDari(r.url) === id);
 
   const dapurRujukan = [tx, va, nota].filter(Boolean).map((r) => r!.dapurId);
   let boleh = false;
@@ -62,7 +76,8 @@ export async function GET(request: Request, ctx: { params: Promise<{ id: string 
     headers: {
       "Content-Type": file.mime,
       "Content-Disposition": `inline; filename="${file.name.replace(/[^A-Za-z0-9._-]+/g, "_")}"`,
-      "Cache-Control": "private, max-age=300",
+      // Jangan simpan di cache peramban: URL sama bisa dibuka akun lain di peramban yang sama.
+      "Cache-Control": "private, no-store",
       "X-Content-Type-Options": "nosniff",
       // Kuitansi HTML memuat teks isian pengguna: jalankan tanpa skrip.
       "Content-Security-Policy": "sandbox; default-src 'none'; img-src data: 'self'; style-src 'unsafe-inline'",

@@ -1,5 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { Prisma, PrismaClient, UserRole } from "@prisma/client";
+import bcrypt from "bcryptjs";
 
 const prisma = new PrismaClient();
 const SPREADSHEET_ID =
@@ -155,15 +156,23 @@ async function importAll() {
   for (const r of userRows) {
     const legacyUserId = str(r[0]);
     const username = str(r[1]).toLowerCase();
-    const passwordHash = str(r[2]);
+    const sandiSheet = str(r[2]);
     const nama = str(r[3]) || username;
     const role = mapRole(str(r[4]));
     if (!role) {
+      // Akun lama dengan peran tak dikenal dinonaktifkan, jangan dibiarkan dengan peran
+      // lamanya (review ketiga, import-keuangan-sheet.ts:165).
+      const n = await prisma.user.updateMany({ where: { legacyUserId }, data: { isActive: false } });
       console.warn(
-        `⚠ Pengguna ${legacyUserId} (${username}) dilewati: peran "${str(r[4])}" tidak dikenal/kosong.`
+        `⚠ Pengguna ${legacyUserId} (${username}) ${n.count ? "dinonaktifkan" : "dilewati"}: peran "${str(r[4])}" tidak dikenal/kosong.`
       );
       continue;
     }
+    // Sandi teks biasa di sheet di-hash sebelum disimpan; hash h1$ dan bcrypt dipertahankan.
+    const passwordHash =
+      !sandiSheet || /^\$2[aby]\$/.test(sandiSheet) || sandiSheet.startsWith("h1$")
+        ? sandiSheet
+        : await bcrypt.hash(sandiSheet, 10);
     const dapurId = str(r[5]);
     const isActive = str(r[6]).toUpperCase() !== "TIDAK";
     const sppgId = dapurId ? dapurToSppgId.get(dapurId) ?? null : null;

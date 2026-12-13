@@ -263,7 +263,8 @@ function dapurBaca(me: FinActor, p: FinParams): string {
 
 export async function getPeriodeList(me: FinActor, p: FinParams): Promise<FinResult> {
   let targetDapur: string[] = [];
-  if (me.role === "akuntan" || me.role === "pic") {
+  // Aslap juga terikat ke dapurnya (review ketiga, periode.ts:266).
+  if (me.role === "akuntan" || me.role === "pic" || me.role === "aslap") {
     targetDapur = me.dapur ? [me.dapur] : [];
   } else {
     const scope = String(p.scope || "ALL");

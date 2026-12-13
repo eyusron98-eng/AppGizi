@@ -63,15 +63,29 @@ export async function hashPassword(plain: string): Promise<string> {
   return bcrypt.hash(plain, 10);
 }
 
-export async function verifyPassword(plain: string, hash: string): Promise<boolean> {
+/** True bila nilai tersimpan sudah berupa hash (bcrypt atau h1$ dari aplikasi keuangan lama). */
+export function isHashedPassword(hash: string): boolean {
+  return /^\$2[aby]\$/.test(hash || "") || String(hash || "").startsWith(LEGACY_PW_PREFIX);
+}
+
+/**
+ * Cek sandi. Nilai tersimpan yang bukan hash (sisa impor lama) hanya diterima untuk
+ * login peralihan: pemanggil wajib langsung meng-hash ulang lewat `needsRehash`
+ * (review ketiga, auth.ts:74). Selain di login, nilai teks biasa ditolak.
+ */
+export async function verifyPassword(
+  plain: string,
+  hash: string,
+  opts: { izinkanTeksBiasa?: boolean } = {}
+): Promise<boolean> {
   if (!hash) return false;
-  if (hash.startsWith("$2a$") || hash.startsWith("$2b$") || hash.startsWith("$2y$")) {
+  if (/^\$2[aby]\$/.test(hash)) {
     return bcrypt.compare(plain, hash);
   }
   if (hash.startsWith(LEGACY_PW_PREFIX)) {
     return verifyLegacyFinPassword(plain, hash);
   }
-  // Plaintext fallback (hanya jika masih ada akun lama belum ter-hash di sheet)
+  if (!opts.izinkanTeksBiasa) return false;
   const aBuf = Buffer.from(String(plain), "utf8");
   const bBuf = Buffer.from(String(hash), "utf8");
   if (aBuf.length !== bBuf.length) return false;

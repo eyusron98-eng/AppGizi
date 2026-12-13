@@ -198,7 +198,7 @@ export async function getDataPenerima(me: FinActor, p: FinParams): Promise<FinRe
         jabatan: x.jabatan,
         lembaga: x.lembaga,
         pm: x.pm,
-        nominal: x.nominal,
+        nominal: me.role === "aslap" ? null : x.nominal, // review ketiga, dokumen.ts:201
         metode: x.metode || "Transfer",
         aktif: x.aktif,
         ada_ttd: assetKeys.has(`TTD_P_${x.id}`),
@@ -1206,7 +1206,7 @@ export async function getBADaftar(me: FinActor, p: FinParams): Promise<FinResult
   const perMap = Object.fromEntries(allPer.map((r) => [r.id, r]));
 
   const where: Record<string, unknown> = {};
-  if (me.role === "akuntan" || me.role === "pic") where.dapurId = me.dapur;
+  if (me.role === "akuntan" || me.role === "pic" || me.role === "aslap") where.dapurId = me.dapur;
   else if (p.scope && p.scope !== "ALL") where.dapurId = String(p.scope);
   if (p.periode_id) where.periodeId = String(p.periode_id);
   if (mode === "hari") {

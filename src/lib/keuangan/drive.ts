@@ -9,6 +9,15 @@ import { prisma } from "@/lib/prisma";
 import { parseServiceAccountFromEnv } from "@/lib/google-cli";
 import { nowTimestamp } from "./constants";
 
+/** ID berkas Drive dari URL Drive/Docs; "" bila bukan URL Drive (review ketiga, berkas/[id]). */
+export function driveFileIdDari(url: unknown): string {
+  const s = String(url || "");
+  if (/^[A-Za-z0-9_-]{10,200}$/.test(s)) return s;
+  if (!/^https:\/\/(drive|docs)\.google\.com\//.test(s)) return "";
+  const m = s.match(/\/d\/([A-Za-z0-9_-]{10,})/) || s.match(/[?&]id=([A-Za-z0-9_-]{10,})/);
+  return m ? m[1] : "";
+}
+
 const execFileAsync = promisify(execFile);
 
 const GOOGLE_TOKEN_URL = "https://oauth2.googleapis.com/token";

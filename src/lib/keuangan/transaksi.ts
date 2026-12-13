@@ -75,7 +75,8 @@ export async function refreshHeaderStatusDb(
 
 export async function getTransaksi(me: FinActor, p: FinParams): Promise<FinResult> {
   let targetDapur: string[] = [];
-  if (me.role === "akuntan" || me.role === "pic") {
+  // Aslap juga terikat ke dapurnya (review ketiga, periode.ts:266).
+  if (me.role === "akuntan" || me.role === "pic" || me.role === "aslap") {
     targetDapur = me.dapur ? [me.dapur] : [];
   } else {
     const scope = String(p.scope || "ALL");
@@ -279,7 +280,8 @@ export async function deleteTransaksi(me: FinActor, p: FinParams): Promise<FinRe
 export async function getDashboard(me: FinActor, p: FinParams): Promise<FinResult> {
   const scope = String(p.scope || "ALL");
   let targetDapur: string[] = [];
-  if (me.role === "akuntan" || me.role === "pic") {
+  // Aslap juga terikat ke dapurnya (review ketiga, periode.ts:266).
+  if (me.role === "akuntan" || me.role === "pic" || me.role === "aslap") {
     if (!me.dapur) return { ok: false, error: "User tidak terhubung ke dapur" };
     targetDapur = [me.dapur];
   } else {

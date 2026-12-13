@@ -43,6 +43,14 @@ export function bisaCatatLapangan(me: FinActor): boolean {
   return ["admin", "akuntan", "pic", "aslap"].includes(me.role);
 }
 
+/**
+ * Aslap mencatat kehadiran, tapi tidak boleh melihat upah per orang (review ketiga,
+ * lpdh.ts:985 dan dispatch.ts:247). Nama, tugas, hari dan kehadiran tetap dikirim.
+ */
+function samarkanUpah<T extends { upah?: unknown }>(me: FinActor, rows: T[]): T[] {
+  return me.role === "aslap" ? rows.map((r) => ({ ...r, upah: null })) : rows;
+}
+
 function bisaKelengkapan(me: FinActor): boolean {
   return me.role === "admin" || me.role === "akuntan";
 }
@@ -337,7 +345,7 @@ export async function getRelawanBayar(me: FinActor, p: FinParams): Promise<FinRe
   const saved = await prisma.finRelawanBayar.findUnique({ where: { transaksiId: tx.id } });
   if (saved) {
     const rows = (bacaJson<RelawanRow[]>(saved.dataJson) || []).map((r) => ({ ...r, hadir: r.hadir !== false }));
-    return { ok: true, data: { rows, sumber: "tersimpan", total: tx.riil } };
+    return { ok: true, data: { rows: samarkanUpah(me, rows), sumber: "tersimpan", total: tx.riil } };
   }
 
   const kwHari = await prisma.finKwitansiHarian.findMany({
@@ -348,14 +356,14 @@ export async function getRelawanBayar(me: FinActor, p: FinParams): Promise<FinRe
     return {
       ok: true,
       data: {
-        rows: kwHari.map((x) => ({
+        rows: samarkanUpah(me, kwHari.map((x) => ({
           nama: x.pengganti ? `${x.pengganti} (pengganti ${x.nama})` : x.nama,
           tugas: x.jabatan || "",
           hari: 1,
           upah: x.nominal || 0,
           metode: "Transfer",
           hadir: true,
-        })),
+        }))),
         sumber: "sinkron otomatis dari kehadiran Aslap",
         total: tx.riil,
       },
@@ -370,7 +378,7 @@ export async function getRelawanBayar(me: FinActor, p: FinParams): Promise<FinRe
     return {
       ok: true,
       data: {
-        rows: dp.map((x) => ({
+        rows: samarkanUpah(me, dp.map((x) => ({
           id: x.id,
           nama: x.nama,
           tugas: x.jabatan,
@@ -378,7 +386,7 @@ export async function getRelawanBayar(me: FinActor, p: FinParams): Promise<FinRe
           upah: x.nominal,
           metode: x.metode || "Transfer",
           hadir: x.aktif,
-        })),
+        }))),
         sumber: "disalin dari daftar relawan tetap",
         total: tx.riil,
       },
@@ -397,7 +405,7 @@ export async function getRelawanBayar(me: FinActor, p: FinParams): Promise<FinRe
   return {
     ok: true,
     data: {
-      rows: lastRows,
+      rows: samarkanUpah(me, lastRows),
       sumber: last ? "disalin dari daftar terakhir" : "baru",
       total: tx.riil,
     },
@@ -477,7 +485,7 @@ export async function getRelawanTetap(me: FinActor, p: FinParams): Promise<FinRe
     return {
       ok: true,
       data: {
-        rows: dp.map((x) => ({
+        rows: samarkanUpah(me, dp.map((x) => ({
           id: x.id,
           nama: x.nama,
           tugas: x.jabatan,
@@ -485,7 +493,7 @@ export async function getRelawanTetap(me: FinActor, p: FinParams): Promise<FinRe
           upah: x.nominal,
           metode: x.metode || "Transfer",
           hadir: x.aktif,
-        })),
+        }))),
         sumber: "tetap",
       },
     };
@@ -496,7 +504,7 @@ export async function getRelawanTetap(me: FinActor, p: FinParams): Promise<FinRe
   if (legacy) {
     return {
       ok: true,
-      data: { rows: bacaJson<RelawanRow[]>(legacy.dataJson) || [], sumber: "tetap" },
+      data: { rows: samarkanUpah(me, bacaJson<RelawanRow[]>(legacy.dataJson) || []), sumber: "tetap" },
     };
   }
   const last = await prisma.finRelawanBayar.findFirst({
@@ -506,7 +514,7 @@ export async function getRelawanTetap(me: FinActor, p: FinParams): Promise<FinRe
   return {
     ok: true,
     data: {
-      rows: (bacaJson<RelawanRow[]>(last?.dataJson) || []).map((r) => ({ ...r, hadir: true })),
+      rows: samarkanUpah(me, (bacaJson<RelawanRow[]>(last?.dataJson) || []).map((r) => ({ ...r, hadir: true }))),
       sumber: last ? "dari pembayaran terakhir" : "baru",
     },
   };
@@ -982,7 +990,7 @@ export async function getDataLPDH(me: FinActor, p: FinParams): Promise<FinResult
         seq: t.seq,
         rincian: it && !isFeeLink(link) && t.jenis === "Bahan Baku" ? it.rincian : [],
         nota_url: it && !isFeeLink(link) ? it.nota_url : "",
-        relawan: relList,
+        relawan: relList ? samarkanUpah(me, relList) : relList,
         relawanDariAslap: !!(isHonorRelawan(t) && !relawanMap[t.id] && kwRelawanHari.length),
         insentif:
           t.jenis === "Fasilitas SPPG"

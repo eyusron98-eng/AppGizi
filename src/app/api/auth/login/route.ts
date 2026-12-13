@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
-import { getDefaultLandingPath, setSessionCookie, verifyPassword } from "@/lib/auth";
+import { getDefaultLandingPath, hashPassword, isHashedPassword, setSessionCookie, verifyPassword } from "@/lib/auth";
 import { clientIp, lockedSeconds, recordFailure, recordSuccess } from "@/lib/login-throttle";
 
 const GAGAL = "Email/username atau kata sandi salah";
@@ -55,10 +55,19 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: GAGAL }, { status: 401 });
     }
 
-    const valid = await verifyPassword(parsed.data.password, user.passwordHash);
+    const teksBiasa = !isHashedPassword(user.passwordHash);
+    const valid = await verifyPassword(parsed.data.password, user.passwordHash, { izinkanTeksBiasa: true });
     if (!valid) {
       await recordFailure(rawId, ip);
       return NextResponse.json({ error: GAGAL }, { status: 401 });
+    }
+    if (teksBiasa) {
+      // Sandi lama tersimpan sebagai teks biasa: hash sekarang juga, hanya bila nilainya belum
+      // diubah orang lain sejak dibaca (review ketiga, auth.ts:74).
+      await prisma.user.updateMany({
+        where: { id: user.id, passwordHash: user.passwordHash },
+        data: { passwordHash: await hashPassword(parsed.data.password) },
+      });
     }
     await recordSuccess(rawId, ip);
 

@@ -109,6 +109,8 @@ const API_STORAGE_KEY = 'mbg_api_cache_v3';
 const API_NO_PERSIST = {
   getTtd: 1, getTtdPengesahan: 1, getPenandatangan: 1,
   getBeritaAcara: 1, getPenerima: 1, getDataPenerima: 1, getBankVA: 1, getKwitansiCetak: 1,
+  // Upah per orang, nominal kwitansi dan rencana anggaran: memori saja (review ketiga).
+  getRencanaOps: 1, getDataLPDH: 1, getRelawanTetap: 1, getRelawanBayar: 1, getKwitansiHarian: 1,
 };
 function apiCacheKeyAction(k) { return String(k).split('|')[3] || ''; }
 try { localStorage.removeItem('mbg_api_cache_v2'); } catch (e) {}
@@ -8814,7 +8816,12 @@ export default function KeuanganWorkspace({ initialSession, canAccessGizi, isAud
   const canPickScope = role === 'yayasan' || role === 'admin';
   if (safeView !== view) setTimeout(function(){ setView(safeView); }, 0);
   const effScope = canPickScope ? scope : session.user.dapur;
-  function logout() { clearApiCache(); saveActAs(null); setActAsState(null); clearSession(); if (onLogout) onLogout(); }
+  // Pembersihan penyimpanan tidak boleh menghalangi keluar dari server (review ketiga).
+  function logout() {
+    const coba = fn => { try { fn(); } catch (e) {} };
+    coba(clearApiCache); coba(() => saveActAs(null)); coba(() => setActAsState(null)); coba(clearSession);
+    if (onLogout) onLogout();
+  }
 
   function onProfileUpdated(patch) {
     const newSession = Object.assign({}, authSession, { user: Object.assign({}, authSession.user, patch) });
