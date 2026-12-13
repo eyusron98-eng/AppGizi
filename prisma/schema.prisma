@@ -512,11 +512,14 @@ model FinTransaksi {
   createdBy       String @default("")
   periodeId       String @default("")
   pengajuanItemId String @default("")
+  /// Sidik debit mutasi bank yang dipakai realisasi massal; satu debit hanya untuk satu transaksi.
+  debitBank       String @default("")
 
   @@index([dapurId, periodeId])
   @@index([dapurId, tanggal])
   @@index([periodeId])
   @@index([pengajuanItemId])
+  @@index([debitBank])
 }
 
 model FinPengajuan {
@@ -566,6 +569,8 @@ model FinPengajuanItem {
   notaNo       String  @default("")
   rencanaRiil  Float   @default(0)
   biayaAdmin   Float   @default(0)
+  /// Naik setiap kali baris diubah; klaim optimistik membandingkannya.
+  rev          Int     @default(0)
 
   @@index([pengajuanId])
   @@index([dapurId, periodeId, status])
@@ -723,6 +728,13 @@ model FinKwitansiHarian {
 
   @@index([dapurId, tanggal, jenis])
   @@index([dapurId, jenis, seq])
+}
+
+/// Nomor terakhir yang pernah dibagikan per dapur, bulan, dan seri kwitansi. Tidak turun
+/// walau baris kwitansi dihapus, jadi nomor tidak pernah dipakai ulang.
+model FinNomorSeri {
+  kunci    String @id
+  terakhir Int    @default(0)
 }
 
 model FinKwitansiFile {

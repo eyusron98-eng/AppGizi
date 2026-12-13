@@ -15,7 +15,7 @@ const GOOGLE_TOKEN_URL = "https://oauth2.googleapis.com/token";
 const DRIVE_RW_SCOPE = "https://www.googleapis.com/auth/drive";
 
 let cachedRwToken: { token: string; expiresAt: number } | null = null;
-const memAssetCache = new Map<string, string>();
+const memAssetCache = new Map<string, { versi: string; dataUrl: string }>();
 
 async function getDriveRwAccessToken(): Promise<string | null> {
   const creds = parseServiceAccountFromEnv();
@@ -62,6 +62,32 @@ export function berkasKeuanganPublik(): boolean {
   return process.env.KEUANGAN_BERKAS_PUBLIK === "1";
 }
 
+/**
+ * Hapus berkas yang baru saja dibuat aplikasi sendiri (mis. kuitansi otomatis)
+ * bila pencatatan sesudahnya gagal. Upaya terbaik: kegagalan hapus tidak boleh
+ * menutupi galat aslinya. Jangan pakai untuk bukti yang diunggah pengguna.
+ */
+export async function hapusBerkasDriveBuatanSendiri(
+  fileId: string,
+): Promise<void> {
+  if (!/^[a-zA-Z0-9_-]{10,}$/.test(fileId)) return;
+  try {
+    const saToken = await getDriveRwAccessToken();
+    if (saToken) {
+      await fetch(
+        `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}?supportsAllDrives=true`,
+        { method: "DELETE", headers: { Authorization: `Bearer ${saToken}` } },
+      );
+      return;
+    }
+    await execFileAsync("gdrive", ["mutate", "delete", fileId], {
+      maxBuffer: 1024 * 1024,
+    });
+  } catch {
+    // diabaikan
+  }
+}
+
 export async function uploadToGoogleDrive(opts: {
   buffer: Buffer;
   fileName: string;
@@ -89,7 +115,7 @@ export async function uploadToGoogleDrive(opts: {
     const body = Buffer.concat([headPart, opts.buffer, tailPart]);
 
     const res = await fetch(
-      "https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,webViewLink",
+      "https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,webViewLink&supportsAllDrives=true",
       {
         method: "POST",
         headers: {
@@ -104,14 +130,25 @@ export async function uploadToGoogleDrive(opts: {
     }
     const created = (await res.json()) as { id: string; webViewLink?: string };
     if (opts.shareAnyone) {
-      await fetch(`https://www.googleapis.com/drive/v3/files/${created.id}/permissions`, {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${saToken}`,
-          "Content-Type": "application/json",
+      // Tautan hanya dikembalikan bila izin bacanya benar-benar terpasang; bila gagal,
+      // berkas baru dihapus lagi supaya tidak ada salinan yatim (review kedua, drive.ts:105).
+      const grant = await fetch(
+        `https://www.googleapis.com/drive/v3/files/${created.id}/permissions?supportsAllDrives=true`,
+        {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${saToken}`,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({ role: "reader", type: "anyone" }),
         },
-        body: JSON.stringify({ role: "reader", type: "anyone" }),
-      }).catch(() => {});
+      ).catch(() => null);
+      if (!grant || !grant.ok) {
+        await hapusBerkasDriveBuatanSendiri(created.id);
+        throw new Error(
+          `Berkas terunggah tetapi izin baca gagal dipasang (${grant ? grant.status : "jaringan"}); unggah dibatalkan.`,
+        );
+      }
     }
     return {
       id: created.id,
@@ -119,7 +156,11 @@ export async function uploadToGoogleDrive(opts: {
     };
   }
 
-  // Mode 2: Local gdrive CLI (VM / OAuth plugin terhubung)
+  // Mode 2: Local gdrive CLI (VM / OAuth plugin terhubung). CLI ini tidak memasang izin
+  // baca publik, jadi permintaan berbagi ditolak terang-terangan, bukan diam-diam privat.
+  if (opts.shareAnyone) {
+    throw new Error("Mode gdrive CLI tidak bisa membagikan berkas ke publik; matikan KEUANGAN_BERKAS_PUBLIK atau pakai service account.");
+  }
   const safeName = opts.fileName.replace(/[^a-zA-Z0-9._-]/g, "_");
   const tmpFile = path.join(os.tmpdir(), `${Date.now()}_${safeName}`);
   await fs.writeFile(tmpFile, opts.buffer);
@@ -154,7 +195,7 @@ export async function downloadDriveFileAsDataUrl(
     const saToken = await getDriveRwAccessToken();
     if (saToken) {
       const res = await fetch(
-        `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}?alt=media`,
+        `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}?alt=media&supportsAllDrives=true`,
         { headers: { Authorization: `Bearer ${saToken}` } }
       );
       if (!res.ok) return null;
@@ -233,52 +274,58 @@ export async function downloadDriveFile(
  */
 export async function getAssetDataUrl(key: string): Promise<string | null> {
   if (!key) return null;
-  const cached = memAssetCache.get(key);
-  if (cached) return cached;
-
-  const rec = await prisma.finAsset.findUnique({ where: { key } });
-  if (!rec) return null;
-  if (rec.dataUrl) {
-    memAssetCache.set(key, rec.dataUrl);
-    return rec.dataUrl;
-  }
-  if (!rec.driveFileId) return null;
-
-  const dataUrl = await downloadDriveFileAsDataUrl(rec.driveFileId, rec.mimeType || "image/png");
-  if (dataUrl) {
-    memAssetCache.set(key, dataUrl);
-    await prisma.finAsset
-      .update({ where: { key }, data: { dataUrl } })
-      .catch(() => {});
-  }
-  return dataUrl;
+  const out = await getAssetBatch([key]);
+  return out[key] ?? null;
 }
 
+/**
+ * Cache memori hanya dipakai bila versinya sama dengan baris FinAsset sekarang, jadi tanda
+ * tangan yang diganti atau dicabut di instans lain tidak tersaji dari cache usang. Isi dari
+ * Drive hanya ditulis balik bila versinya belum berubah selama unduhan berjalan
+ * (review kedua, drive.ts:180).
+ */
 export async function getAssetBatch(keys: string[]): Promise<Record<string, string | null>> {
   const uniq = [...new Set(keys.filter(Boolean))];
   const out: Record<string, string | null> = {};
   if (!uniq.length) return out;
 
-  const missing: string[] = [];
+  const meta = await prisma.finAsset.findMany({
+    where: { key: { in: uniq } },
+    select: { key: true, updatedAt: true, driveFileId: true, mimeType: true },
+  });
+  const metaMap = new Map(meta.map((r) => [r.key, r]));
+  const perluIsi: string[] = [];
   for (const k of uniq) {
+    const m = metaMap.get(k);
+    if (!m) {
+      memAssetCache.delete(k);
+      out[k] = null;
+      continue;
+    }
+    const versi = `${m.updatedAt}~${m.driveFileId}`;
     const hit = memAssetCache.get(k);
-    if (hit !== undefined) out[k] = hit;
-    else missing.push(k);
+    if (hit && hit.versi === versi) out[k] = hit.dataUrl;
+    else perluIsi.push(k);
   }
-  if (!missing.length) return out;
+  if (!perluIsi.length) return out;
 
-  const rows = await prisma.finAsset.findMany({ where: { key: { in: missing } } });
+  const rows = await prisma.finAsset.findMany({
+    where: { key: { in: perluIsi } },
+    select: { key: true, updatedAt: true, driveFileId: true, mimeType: true, dataUrl: true },
+  });
   const rowMap = new Map(rows.map((r) => [r.key, r]));
 
   await Promise.all(
-    missing.map(async (k) => {
+    perluIsi.map(async (k) => {
       const rec = rowMap.get(k);
       if (!rec) {
+        memAssetCache.delete(k);
         out[k] = null;
         return;
       }
+      const versi = `${rec.updatedAt}~${rec.driveFileId}`;
       if (rec.dataUrl) {
-        memAssetCache.set(k, rec.dataUrl);
+        memAssetCache.set(k, { versi, dataUrl: rec.dataUrl });
         out[k] = rec.dataUrl;
         return;
       }
@@ -288,8 +335,13 @@ export async function getAssetBatch(keys: string[]): Promise<Record<string, stri
       }
       const dataUrl = await downloadDriveFileAsDataUrl(rec.driveFileId, rec.mimeType || "image/png");
       if (dataUrl) {
-        memAssetCache.set(k, dataUrl);
-        await prisma.finAsset.update({ where: { key: k }, data: { dataUrl } }).catch(() => {});
+        const r = await prisma.finAsset
+          .updateMany({
+            where: { key: k, updatedAt: rec.updatedAt, driveFileId: rec.driveFileId, dataUrl: "" },
+            data: { dataUrl },
+          })
+          .catch(() => ({ count: 0 }));
+        if (r.count === 1) memAssetCache.set(k, { versi, dataUrl });
       }
       out[k] = dataUrl;
     })
@@ -304,6 +356,15 @@ export async function getExistingAssetKeys(prefix?: string): Promise<Set<string>
     select: { key: true },
   });
   return new Set(rows.map((r) => r.key));
+}
+
+/** Versi tiap aset (waktu ubah + berkas Drive), untuk tahu kapan arsip cetak perlu dibuat ulang. */
+export async function getAssetVersions(prefix?: string): Promise<Map<string, string>> {
+  const rows = await prisma.finAsset.findMany({
+    where: prefix ? { key: { startsWith: prefix } } : undefined,
+    select: { key: true, updatedAt: true, driveFileId: true },
+  });
+  return new Map(rows.map((r) => [r.key, `${r.updatedAt}~${r.driveFileId}`]));
 }
 
 export async function saveAssetToDriveAndCache(opts: {
@@ -351,7 +412,7 @@ export async function saveAssetToDriveAndCache(opts: {
       updatedBy: opts.userId,
     },
   });
-  memAssetCache.set(opts.key, dataUrl);
+  memAssetCache.delete(opts.key);
   return { driveFileId };
 }
 

@@ -12,7 +12,18 @@ function readSheetRows(sheetName: string, range = "A1:AA20000"): string[][] {
     { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 }
   );
   const parsed = JSON.parse(out);
-  return Array.isArray(parsed) ? parsed : [];
+  const rows: string[][] = Array.isArray(parsed) ? parsed : [];
+  // Bila hasil baca mencapai baris terakhir rentang, isi tab mungkin terpotong. Gagalkan
+  // impor (transaksi dibatalkan, data lama tetap) daripada menyimpan potret sebagian
+  // (review kedua, import-keuangan-sheet.ts:279).
+  const m = range.match(/:[A-Z]+(\d+)$/);
+  const batas = m ? parseInt(m[1], 10) : 0;
+  if (batas && rows.length >= batas) {
+    throw new Error(
+      `Tab "${sheetName}" mencapai batas rentang ${range} (${rows.length} baris). Perbesar rentangnya lalu ulangi impor.`
+    );
+  }
+  return rows;
 }
 
 function str(v: unknown): string {

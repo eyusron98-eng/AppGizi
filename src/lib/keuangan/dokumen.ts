@@ -31,7 +31,9 @@ import {
   deleteAssetFromCache,
   getAssetBatch,
   getAssetDataUrl,
+  getAssetVersions,
   getExistingAssetKeys,
+  hapusBerkasDriveBuatanSendiri,
   saveAssetToDriveAndCache,
   uploadToGoogleDrive,
 } from "./drive";
@@ -278,6 +280,9 @@ interface KwContext {
   dapurId: string;
   tanggal: string;
   assetKeys: Set<string>;
+  /** Versi aset tanda tangan & logo; ikut membentuk versi arsip kwitansi. */
+  assetVer: Map<string, string>;
+  identitas: string;
   akn: { id: string; nama: string } | null;
   pic: { id: string; nama: string } | null;
   aslap: { id: string; nama: string } | null;
@@ -291,8 +296,10 @@ interface KwContext {
 }
 
 async function konteksKwDb(dapurId: string, tanggal: string, txHari?: TxDto[]): Promise<KwContext> {
-  const [assetKeys, akn, pic, aslap, kw, files, txRaw] = await Promise.all([
-    getExistingAssetKeys("TTD_"),
+  const [assetVer, logoVer, ident, akn, pic, aslap, kw, files, txRaw] = await Promise.all([
+    getAssetVersions("TTD_"),
+    getAssetVersions(LOGO_KEY),
+    prisma.finIdentitasLPDH.findUnique({ where: { dapurId } }),
     findActiveDapurUser(dapurId, "akuntan"),
     findActiveDapurUser(dapurId, "pic"),
     findActiveDapurUser(dapurId, "aslap"),
@@ -303,6 +310,8 @@ async function konteksKwDb(dapurId: string, tanggal: string, txHari?: TxDto[]): 
       : prisma.finTransaksi.findMany({ where: { dapurId, tanggal } }),
   ]);
 
+  const assetKeys = new Set(assetVer.keys());
+  for (const [kunci, v] of logoVer) assetVer.set(kunci, v);
   const tx = txHari || (txRaw || []).map(mapTx);
   const file: Record<string, { url: string; sig: string }> = {};
   for (const f of files) {
@@ -312,6 +321,8 @@ async function konteksKwDb(dapurId: string, tanggal: string, txHari?: TxDto[]): 
     dapurId,
     tanggal,
     assetKeys,
+    assetVer,
+    identitas: [ident?.kepalaNama || "", ident?.kepalaNip || "", ident?.pengawasNama || ""].join("~"),
     akn,
     pic,
     aslap,
@@ -326,22 +337,46 @@ async function konteksKwDb(dapurId: string, tanggal: string, txHari?: TxDto[]): 
 }
 
 function sigKwitansi(k: KwContext, jenis: string): string {
-  const ada = (key: string) => !!(key && k.assetKeys.has(`TTD_${key}`));
+  // Versi dibentuk dari isi yang tercetak (nama, jabatan, lembaga, keterangan, nominal) dan
+  // versi aset tanda tangan yang dipakai, bukan sekadar ada/tidaknya tanda tangan
+  // (review kedua, dokumen.ts:341). Tetap stabil selama masukan itu tidak berubah.
+  const ver = (key: string) => (key ? k.assetVer.get(`TTD_${key}`) || "" : "");
+  const pejabat = [
+    `A${k.akn?.id || ""}:${k.akn?.nama || ""}:${k.akn ? ver(k.akn.id) : ""}`,
+    `P${k.pic?.id || ""}:${k.pic?.nama || ""}:${k.pic ? ver(k.pic.id) : ""}`,
+    `L${k.assetVer.get(LOGO_KEY) || ""}`,
+    `I${k.identitas}`,
+  ];
   let isi: string[];
   if (jenis === "INSENTIF") {
     isi = k.ins
-      .map((t) => [t.id, nilaiLPDH(t), t.no_bukti].join("~"))
-      .concat([`A${k.ttdAkn}`, `P${k.ttdPic}`]);
+      .map((t) => [t.id, nilaiLPDH(t), t.no_bukti, t.uraian, t.tanggal].join("~"))
+      .concat(pejabat);
   } else {
     isi = k.kw
       .filter((x) => x.jenis === jenis)
       .map((x) => {
-        const ttdAda = x.pengganti
-          ? ada(x.parafBy || k.aslap?.id || "")
-          : ada(`P_${x.penerimaId}`);
-        return [x.id, x.nominal, x.pm, x.nomor, x.pengganti || "", ttdAda].join("~");
+        const ttdVer = x.pengganti
+          ? ver(x.parafBy || k.aslap?.id || "")
+          : ver(`P_${x.penerimaId}`);
+        return [
+          x.id,
+          x.nominal,
+          x.pm,
+          x.nomor,
+          x.nama,
+          x.jabatan,
+          x.lembaga,
+          x.keterangan,
+          x.pengganti || "",
+          x.parafBy || "",
+          ttdVer,
+        ].join("~");
       })
-      .concat([`A${k.ttdAkn}`, `K${k.ttdKepala}`, `P${k.ttdPic}`]);
+      .concat(pejabat, [
+        `K${ver(`KEPALA_${k.dapurId}`)}`,
+        `S${k.aslap?.id || ""}:${k.aslap?.nama || ""}`,
+      ]);
   }
   const t = isi.join("|");
   let h1 = 2166136261;
@@ -372,6 +407,42 @@ function ruangNomorKw(dapurId: string, tanggal: string) {
   return `fin:kw:${dapurId}:${tanggal.substring(0, 7)}`;
 }
 
+type DbKw = Prisma.TransactionClient | typeof prisma;
+
+/**
+ * Nomor terakhir satu seri kwitansi bulan ini: nilai tertinggi antara baris yang masih ada
+ * dan catatan nomor yang pernah dibagikan. Menghapus baris tidak membuat nomornya dipakai
+ * ulang (review kedua, dokumen.ts:762).
+ */
+async function nomorTerakhir(db: DbKw, dapurId: string, bulan: string, seri: "RELAWAN" | "BASTI") {
+  const [live, hwm] = await Promise.all([
+    db.finKwitansiHarian.aggregate({
+      where:
+        seri === "RELAWAN"
+          ? { dapurId, jenis: "RELAWAN", tanggal: { startsWith: bulan } }
+          : { dapurId, NOT: { jenis: "RELAWAN" }, tanggal: { startsWith: bulan } },
+      _max: { seq: true },
+    }),
+    db.finNomorSeri.findUnique({ where: { kunci: `kw:${dapurId}:${bulan}:${seri}` } }),
+  ]);
+  return Math.max(live._max.seq || 0, hwm?.terakhir || 0);
+}
+
+/** Catat nomor tertinggi yang dibagikan; tidak pernah menurunkannya. Panggil di bawah kunci bulan. */
+async function catatNomorTerakhir(
+  db: Prisma.TransactionClient,
+  dapurId: string,
+  bulan: string,
+  seri: "RELAWAN" | "BASTI",
+  n: number,
+) {
+  if (!(n > 0)) return;
+  const kunci = `kw:${dapurId}:${bulan}:${seri}`;
+  await db.$executeRaw`
+    INSERT INTO "FinNomorSeri" ("kunci", "terakhir") VALUES (${kunci}, ${n})
+    ON CONFLICT ("kunci") DO UPDATE SET "terakhir" = GREATEST("FinNomorSeri"."terakhir", EXCLUDED."terakhir")`;
+}
+
 async function lengkapiNomorRelawanDb(dapurId: string, tanggal: string) {
   const dapurs = await listDapurRows();
   const kode = dapurs.find((x) => x.id === dapurId)?.kode || "";
@@ -386,11 +457,7 @@ async function lengkapiNomorRelawanDb(dapurId: string, tanggal: string) {
       orderBy: { nama: "asc" },
     });
     if (!tanpa.length) return 0;
-    const maxRow = await db.finKwitansiHarian.aggregate({
-      where: { dapurId, jenis: "RELAWAN", tanggal: { startsWith: bulan } },
-      _max: { seq: true },
-    });
-    let seq = maxRow._max.seq || 0;
+    let seq = await nomorTerakhir(db, dapurId, bulan, "RELAWAN");
     for (const k of tanpa) {
       seq++;
       await db.finKwitansiHarian.update({
@@ -398,6 +465,7 @@ async function lengkapiNomorRelawanDb(dapurId: string, tanggal: string) {
         data: { seq, nomor: nomorRelawan(seq, kode, tanggal) },
       });
     }
+    await catatNomorTerakhir(db, dapurId, bulan, "RELAWAN", seq);
     return tanpa.length;
   });
 }
@@ -425,6 +493,17 @@ export async function simpanKwitansiFile(me: FinActor, p: FinParams): Promise<Fi
   const bytes = Buffer.from(raw, "base64");
   if (bytes.length > 8 * 1024 * 1024) return { ok: false, error: "File kwitansi terlalu besar" };
 
+  // PDF dibuat di peramban dari data saat dicetak. Bila datanya sudah berubah, arsip lama
+  // tidak diganti dengan PDF usang (review kedua, dokumen.ts:436).
+  const versiKlien = String(p.versi || "");
+  const sigAwal = sigKwitansi(
+    await konteksKwDb(dapurId, tanggal, jenis === "INSENTIF" ? undefined : []),
+    jenis,
+  );
+  if (!versiKlien || versiKlien !== sigAwal) {
+    return { ok: false, error: "Data kwitansi berubah sejak PDF dibuat. Muat ulang lalu buat ulang PDF." };
+  }
+
   const dapurs = await listDapurRows();
   const kode = dapurs.find((x) => x.id === dapurId)?.kode || dapurId;
   const uploaded = await uploadToGoogleDrive({
@@ -436,6 +515,10 @@ export async function simpanKwitansiFile(me: FinActor, p: FinParams): Promise<Fi
 
   const k = await konteksKwDb(dapurId, tanggal, jenis === "INSENTIF" ? undefined : []);
   const sig = sigKwitansi(k, jenis);
+  if (sig !== sigAwal) {
+    await hapusBerkasDriveBuatanSendiri(uploaded.id);
+    return { ok: false, error: "Data kwitansi berubah saat PDF diunggah. Muat ulang lalu buat ulang PDF." };
+  }
   const now = nowTimestamp();
   await prisma.finKwitansiFile.upsert({
     where: { dapurId_tanggal_jenis: { dapurId, tanggal, jenis } },
@@ -536,9 +619,12 @@ export async function getKwitansiCetak(me: FinActor, p: FinParams): Promise<FinR
   }
 
   const dapurRow = dapurs.find((d) => d.id === dapurId);
+  // Versi tiap jenis dikirim balik saat PDF disimpan; arsip hanya diterima bila masih sama.
+  const versi = Object.fromEntries(JENIS_KW_FILE.filter(mau).map((j) => [j, sigKwitansi(k, j)]));
   return {
     ok: true,
     data: {
+      versi,
       tanggal,
       dapur: {
         id: dapurId,
@@ -753,16 +839,10 @@ export async function terbitkanKwitansi(me: FinActor, p: FinParams): Promise<Fin
   }
 
   const bulan = tanggal.substring(0, 7);
-  const [hariIni, maxRlRow, maxBastiRow, dapurs, akn, aslap, ident, logo] = await Promise.all([
+  const [hariIni, seqRlAwal, seqBastiAwal, dapurs, akn, aslap, ident, logo] = await Promise.all([
     prisma.finKwitansiHarian.findMany({ where: { dapurId, tanggal } }),
-    prisma.finKwitansiHarian.aggregate({
-      where: { dapurId, jenis: "RELAWAN", tanggal: { startsWith: bulan } },
-      _max: { seq: true },
-    }),
-    prisma.finKwitansiHarian.aggregate({
-      where: { dapurId, NOT: { jenis: "RELAWAN" }, tanggal: { startsWith: bulan } },
-      _max: { seq: true },
-    }),
+    nomorTerakhir(prisma, dapurId, bulan, "RELAWAN"),
+    nomorTerakhir(prisma, dapurId, bulan, "BASTI"),
     listDapurRows(),
     findActiveDapurUser(dapurId, "akuntan"),
     findActiveDapurUser(dapurId, "aslap"),
@@ -786,8 +866,8 @@ export async function terbitkanKwitansi(me: FinActor, p: FinParams): Promise<Fin
   const urut: Record<string, number> = { RELAWAN: 0, PIC_SEKOLAH: 1, KADER: 2 };
   masuk.sort((x, y) => urut[x.pn.jenis] - urut[y.pn.jenis] || x.pn.nama.localeCompare(y.pn.nama));
 
-  let seqRl = maxRlRow._max.seq || 0;
-  let seqBasti = maxBastiRow._max.seq || 0;
+  let seqRl = seqRlAwal;
+  let seqBasti = seqBastiAwal;
   const now = nowTimestamp();
   const totalJenis: Record<string, number> = { RELAWAN: 0, PIC_SEKOLAH: 0, KADER: 0 };
 
@@ -878,26 +958,20 @@ export async function terbitkanKwitansi(me: FinActor, p: FinParams): Promise<Fin
 
   const toDeleteIds = hariIni.filter((k) => !dipakai.has(k.penerimaId)).map((k) => k.id);
 
-  const seqRlAwal = maxRlRow._max.seq || 0;
-  const seqBastiAwal = maxBastiRow._max.seq || 0;
   try {
    await prisma.$transaction(async (db) => {
     // Nomor dihitung dari nilai terakhir yang dibaca di atas. Di bawah kunci bulan dapur
     // ini, pastikan belum ada yang memakai nomor berikutnya sejak itu (temuan 37).
     await kunciRuangNomor(db, ruangNomorKw(dapurId, tanggal));
     const [rlKini, bastiKini] = await Promise.all([
-      db.finKwitansiHarian.aggregate({
-        where: { dapurId, jenis: "RELAWAN", tanggal: { startsWith: bulan } },
-        _max: { seq: true },
-      }),
-      db.finKwitansiHarian.aggregate({
-        where: { dapurId, NOT: { jenis: "RELAWAN" }, tanggal: { startsWith: bulan } },
-        _max: { seq: true },
-      }),
+      nomorTerakhir(db, dapurId, bulan, "RELAWAN"),
+      nomorTerakhir(db, dapurId, bulan, "BASTI"),
     ]);
-    if ((rlKini._max.seq || 0) !== seqRlAwal || (bastiKini._max.seq || 0) !== seqBastiAwal) {
+    if (rlKini !== seqRlAwal || bastiKini !== seqBastiAwal) {
       throw new NomorKwBentrok();
     }
+    await catatNomorTerakhir(db, dapurId, bulan, "RELAWAN", seqRl);
+    await catatNomorTerakhir(db, dapurId, bulan, "BASTI", seqBasti);
     if (toCreate.length) await db.finKwitansiHarian.createMany({ data: toCreate });
     for (const u of toUpdate) {
       await db.finKwitansiHarian.update({ where: { id: u.id }, data: u.data });
@@ -937,9 +1011,14 @@ export async function terbitkanKwitansi(me: FinActor, p: FinParams): Promise<Fin
     };
   }
 
+  const kTerbit = await konteksKwDb(dapurId, tanggal, []);
+  const versi = Object.fromEntries(
+    JENIS_KW_FILE.filter((j) => j !== "INSENTIF").map((j) => [j, sigKwitansi(kTerbit, j)]),
+  );
   return {
     ok: true,
     data: {
+      versi,
       tanggal,
       dapur: {
         id: dapurId,

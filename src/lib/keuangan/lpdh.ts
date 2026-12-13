@@ -1,6 +1,6 @@
 import { prisma } from "@/lib/prisma";
 import type { FinActor, FinParams, FinResult } from "./context";
-import { findActiveDapurUser, listDapurRows, logFinActivity } from "./context";
+import { findActiveDapurUser, kunciRuangNomor, listDapurRows, logFinActivity, ruangDapur } from "./context";
 import {
   BIAYA_ADMIN_PREFIX,
   JENIS_KATEGORI,
@@ -525,6 +525,7 @@ export async function saveRelawanTetap(me: FinActor, p: FinParams): Promise<FinR
   for (let i = 0; i < a.length; i++) {
     const x = a[i] || {};
     const r: RelawanRow = {
+      id: typeof x.id === "string" ? x.id.substring(0, 60) : undefined,
       nama: String(x.nama || "").trim().substring(0, 80),
       tugas: String(x.tugas || "").trim().substring(0, 60),
       hari: Number(x.hari) || 1,
@@ -542,7 +543,16 @@ export async function saveRelawanTetap(me: FinActor, p: FinParams): Promise<FinR
   const now = nowTimestamp();
 
   for (const r of rows) {
-    const ada = lama.find((x) => !dipakai.has(x.id) && x.nama.toLowerCase() === r.nama.toLowerCase());
+    // Relawan yang diubah namanya tetap memakai ID lamanya, supaya kuitansi masih menemukan
+    // tanda tangannya (review kedua, lpdh.ts:545). ID dari klien hanya diterima bila memang
+    // relawan dapur ini; selain itu dicocokkan lewat nama, baru dibuat baru.
+    const lewatId = r.id ? lama.find((x) => x.id === r.id && !dipakai.has(x.id)) : undefined;
+    if (r.id && !lewatId) {
+      return { ok: false, error: `Relawan ${r.nama} tidak dikenal di dapur ini. Muat ulang daftar.` };
+    }
+    const ada =
+      lewatId ||
+      lama.find((x) => !dipakai.has(x.id) && x.nama.toLowerCase() === r.nama.toLowerCase());
     const id = ada ? ada.id : idUnik("DP");
     dipakai.add(id);
     if (ada) {
@@ -629,7 +639,11 @@ export async function saveInsentifLPDH(me: FinActor, p: FinParams): Promise<FinR
   if (nilai !== "" && !(Number(nilai) >= 0)) {
     return { ok: false, error: "Nilai pernyataan PPK tidak valid" };
   }
-  const ada = await prisma.finInsentifBayar.findUnique({ where: { transaksiId: tx.id } });
+  // Baca-ubah-tulis diserialkan per transaksi supaya tanda tangan PIC dan rincian akuntan
+  // yang disimpan bersamaan tidak saling menimpa (review kedua, lpdh.ts:641).
+  await prisma.$transaction(async (db) => {
+  await kunciRuangNomor(db, `fin:insentif:${tx.id}`);
+  const ada = await db.finInsentifBayar.findUnique({ where: { transaksiId: tx.id } });
   const prevData = bacaJson<Record<string, unknown>>(ada?.dataJson) || {};
   const d: Record<string, unknown> = {
     no_ppk: String(p.no_ppk || "").trim(),
@@ -640,7 +654,7 @@ export async function saveInsentifLPDH(me: FinActor, p: FinParams): Promise<FinR
   };
   if (prevData.ttd_url) d.ttd_url = prevData.ttd_url;
 
-  await prisma.finInsentifBayar.upsert({
+  await db.finInsentifBayar.upsert({
     where: { transaksiId: tx.id },
     update: { dataJson: JSON.stringify(d), updatedAt: nowTimestamp(), updatedBy: me.id },
     create: {
@@ -650,6 +664,7 @@ export async function saveInsentifLPDH(me: FinActor, p: FinParams): Promise<FinR
       updatedAt: nowTimestamp(),
       updatedBy: me.id,
     },
+  });
   });
   await logFinActivity(me.id, "saveInsentifLPDH", tx.id);
   return { ok: true };
@@ -667,18 +682,21 @@ export async function saveTtdInsentif(me: FinActor, p: FinParams): Promise<FinRe
     return { ok: false, error: "File kuitansi bertanda tangan belum terunggah" };
   }
 
-  const ada = await prisma.finInsentifBayar.findUnique({ where: { transaksiId: tx.id } });
-  const d = { ...(bacaJson<Record<string, unknown>>(ada?.dataJson) || {}), ttd_url: url, kuitansi_ttd: "Ya" };
-  await prisma.finInsentifBayar.upsert({
-    where: { transaksiId: tx.id },
-    update: { dataJson: JSON.stringify(d), updatedAt: nowTimestamp(), updatedBy: me.id },
-    create: {
-      transaksiId: tx.id,
-      dapurId: tx.dapurId,
-      dataJson: JSON.stringify(d),
-      updatedAt: nowTimestamp(),
-      updatedBy: me.id,
-    },
+  await prisma.$transaction(async (db) => {
+    await kunciRuangNomor(db, `fin:insentif:${tx.id}`);
+    const ada = await db.finInsentifBayar.findUnique({ where: { transaksiId: tx.id } });
+    const d = { ...(bacaJson<Record<string, unknown>>(ada?.dataJson) || {}), ttd_url: url, kuitansi_ttd: "Ya" };
+    await db.finInsentifBayar.upsert({
+      where: { transaksiId: tx.id },
+      update: { dataJson: JSON.stringify(d), updatedAt: nowTimestamp(), updatedBy: me.id },
+      create: {
+        transaksiId: tx.id,
+        dapurId: tx.dapurId,
+        dataJson: JSON.stringify(d),
+        updatedAt: nowTimestamp(),
+        updatedBy: me.id,
+      },
+    });
   });
   await logFinActivity(me.id, "saveTtdInsentif", tx.id);
   return { ok: true };
@@ -1494,23 +1512,28 @@ export async function saveRencanaOps(me: FinActor, p: FinParams): Promise<FinRes
     return { ok: false, error: "Rencana terlalu besar — kurangi jumlah baris" };
   }
 
-  const ada = await prisma.finRencanaOps.findUnique({
-    where: { dapurId_periodeId: { dapurId, periodeId: per.id } },
+  // Kunci dapur (sama dengan tutup periode): periode dicek ulang masih AKTIF, dan versi
+  // dibandingkan lalu ditulis tanpa celah, jadi hanya satu simpanan bersamaan yang menang
+  // (review kedua, lpdh.ts:1414 dan 1505).
+  const gagal = await prisma.$transaction(async (db) => {
+    await kunciRuangNomor(db, ruangDapur(dapurId));
+    const perKini = await db.finPeriode.findUnique({ where: { id: per.id } });
+    if (!perKini || perKini.status.toUpperCase() !== "AKTIF") return "Periode sudah ditutup";
+    const ada = await db.finRencanaOps.findUnique({
+      where: { dapurId_periodeId: { dapurId, periodeId: per.id } },
+    });
+    const versiAda = Number(bacaJson<{ versi?: number }>(ada?.dataJson)?.versi) || 0;
+    if (versiAda !== (Number(d.versi) || 0)) {
+      return "Rencana sudah diubah di perangkat lain. Muat ulang halaman, lalu ulangi perubahan Anda.";
+    }
+    await db.finRencanaOps.upsert({
+      where: { dapurId_periodeId: { dapurId, periodeId: per.id } },
+      update: { dataJson: json, updatedAt: nowTimestamp(), updatedBy: me.id },
+      create: { dapurId, periodeId: per.id, dataJson: json, updatedAt: nowTimestamp(), updatedBy: me.id },
+    });
+    return null;
   });
-  const versiAda = Number(bacaJson<{ versi?: number }>(ada?.dataJson)?.versi) || 0;
-  if (versiAda !== (Number(d.versi) || 0)) {
-    return {
-      ok: false,
-      error:
-        "Rencana sudah diubah di perangkat lain. Muat ulang halaman, lalu ulangi perubahan Anda.",
-    };
-  }
-
-  await prisma.finRencanaOps.upsert({
-    where: { dapurId_periodeId: { dapurId, periodeId: per.id } },
-    update: { dataJson: json, updatedAt: nowTimestamp(), updatedBy: me.id },
-    create: { dapurId, periodeId: per.id, dataJson: json, updatedAt: nowTimestamp(), updatedBy: me.id },
-  });
+  if (gagal) return { ok: false, error: gagal };
   await logFinActivity(
     me.id,
     "saveRencanaOps",

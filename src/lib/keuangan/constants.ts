@@ -401,7 +401,7 @@ export function nomorRelawan(seq: number, kode: string, tanggal: string): string
 
 export function nomorBasti(seq: number, kode: string, tanggal: string): string {
   const b = Number(tanggal.substring(5, 7));
-  return `${("0" + seq).slice(-2)}/BASTI/SPPG-${kode || "X"}/${ROMAWI[b - 1]}/${tanggal.substring(0, 4)}`;
+  return `${String(seq).padStart(2, "0")}/BASTI/SPPG-${kode || "X"}/${ROMAWI[b - 1]}/${tanggal.substring(0, 4)}`;
 }
 
 export function sha256HexUpper(text: string): string {

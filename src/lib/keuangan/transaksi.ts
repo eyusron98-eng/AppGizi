@@ -45,8 +45,17 @@ function txSnapshot(t: TxDto) {
   };
 }
 
-export async function refreshHeaderStatusDb(pengajuanId: string) {
-  const items = await prisma.finPengajuanItem.findMany({
+/**
+ * Status kepala dihitung dari baris-barisnya. Panggil di dalam transaksi yang
+ * sama dengan perubahan baris: kepala dikunci dulu, jadi dua perubahan baris
+ * bersamaan tidak saling menimpa status kepala dengan hasil yang usang.
+ */
+export async function refreshHeaderStatusDb(
+  pengajuanId: string,
+  db: Prisma.TransactionClient | typeof prisma = prisma,
+) {
+  await db.$queryRaw`SELECT "id" FROM "FinPengajuan" WHERE "id" = ${pengajuanId} FOR UPDATE`;
+  const items = await db.finPengajuanItem.findMany({
     where: { pengajuanId },
     select: { status: true },
   });
@@ -56,7 +65,7 @@ export async function refreshHeaderStatusDb(pengajuanId: string) {
   else if (st.includes("DIAJUKAN")) headerStatus = "MENUNGGU";
   else if (st.includes("REVISI")) headerStatus = "REVISI";
 
-  await prisma.finPengajuan.updateMany({
+  await db.finPengajuan.updateMany({
     where: { id: pengajuanId },
     data: { status: headerStatus },
   });
@@ -122,7 +131,11 @@ export async function updateTransaksi(me: FinActor, p: FinParams): Promise<FinRe
   }
 
   let noBuktiFinal = tx.noBukti;
-  if (p.no_bukti !== undefined && normNB(p.no_bukti) !== normNB(tx.noBukti)) {
+  // Suntingan tanpa nomor baru tidak boleh menulis ulang nomor hasil bacaan awal,
+  // supaya tidak menimpa perubahan nomor yang masuk bersamaan.
+  const gantiNoBukti =
+    p.no_bukti !== undefined && normNB(p.no_bukti) !== normNB(tx.noBukti);
+  if (gantiNoBukti) {
     const nb = await siapkanNoBuktiDb(
       p.no_bukti,
       tx.dapurId,
@@ -160,21 +173,24 @@ export async function updateTransaksi(me: FinActor, p: FinParams): Promise<FinRe
     }
 
     const gagalRealisasi = await tulisBukuKas(async (db) => {
-      if (normNB(noBuktiFinal) !== normNB(tx.noBukti)) {
+      if (gantiNoBukti) {
         await pastikanNoBuktiBebas(db, [{ id, noBukti: noBuktiFinal }]);
       }
       await db.finTransaksi.update({
-      where: { id },
-      data: {
-        tanggal: p.tanggal !== undefined ? String(p.tanggal).substring(0, 10) : tx.tanggal,
-        noBukti: noBuktiFinal,
-        riil,
-        unriil,
-        kategori,
-        ...(p.bukti_url !== undefined && p.bukti_url !== ""
-          ? { buktiUrl: String(p.bukti_url) }
-          : {}),
-      },
+        where: { id },
+        data: {
+          tanggal:
+            p.tanggal !== undefined
+              ? String(p.tanggal).substring(0, 10)
+              : tx.tanggal,
+          ...(gantiNoBukti ? { noBukti: noBuktiFinal } : {}), // review kedua, transaksi.ts:170
+          riil,
+          unriil,
+          kategori,
+          ...(p.bukti_url !== undefined && p.bukti_url !== ""
+            ? { buktiUrl: String(p.bukti_url) }
+            : {}),
+        },
       });
     });
     if (gagalRealisasi) return gagalRealisasi;
@@ -183,27 +199,30 @@ export async function updateTransaksi(me: FinActor, p: FinParams): Promise<FinRe
   }
 
   const gagalUbah = await tulisBukuKas(async (db) => {
-    if (normNB(noBuktiFinal) !== normNB(tx.noBukti)) {
+    if (gantiNoBukti) {
       await pastikanNoBuktiBebas(db, [{ id, noBukti: noBuktiFinal }]);
     }
     await db.finTransaksi.update({
-    where: { id },
-    data: {
-      tanggal: p.tanggal !== undefined ? String(p.tanggal).substring(0, 10) : tx.tanggal,
-      noBukti: noBuktiFinal,
-      jenis: p.jenis !== undefined ? String(p.jenis) : tx.jenis,
-      kategori: p.kategori !== undefined ? String(p.kategori) : tx.kategori,
-      uraian: p.uraian !== undefined ? String(p.uraian) : tx.uraian,
-      sumber: p.sumber !== undefined ? String(p.sumber) : tx.sumber,
-      riil: p.riil !== undefined ? Number(p.riil) || 0 : tx.riil,
-      unriil:
-        p.unriil !== undefined
-          ? Number(p.unriil) || Number(p.riil) || 0
-          : tx.unriil,
-      ...(p.bukti_url !== undefined && p.bukti_url !== ""
-        ? { buktiUrl: String(p.bukti_url) }
-        : {}),
-    },
+      where: { id },
+      data: {
+        tanggal:
+          p.tanggal !== undefined
+            ? String(p.tanggal).substring(0, 10)
+            : tx.tanggal,
+        ...(gantiNoBukti ? { noBukti: noBuktiFinal } : {}), // review kedua, transaksi.ts:170
+        jenis: p.jenis !== undefined ? String(p.jenis) : tx.jenis,
+        kategori: p.kategori !== undefined ? String(p.kategori) : tx.kategori,
+        uraian: p.uraian !== undefined ? String(p.uraian) : tx.uraian,
+        sumber: p.sumber !== undefined ? String(p.sumber) : tx.sumber,
+        riil: p.riil !== undefined ? Number(p.riil) || 0 : tx.riil,
+        unriil:
+          p.unriil !== undefined
+            ? Number(p.unriil) || Number(p.riil) || 0
+            : tx.unriil,
+        ...(p.bukti_url !== undefined && p.bukti_url !== ""
+          ? { buktiUrl: String(p.bukti_url) }
+          : {}),
+      },
     });
   });
   if (gagalUbah) return gagalUbah;
@@ -243,16 +262,13 @@ export async function deleteTransaksi(me: FinActor, p: FinParams): Promise<FinRe
             catatan: `Transaksi dihapus${it.catatan ? " | " + it.catatan : ""}`,
             transaksiId: "",
             updatedAt: nowTimestamp(),
+            rev: { increment: 1 },
           },
         });
       }
+      if (it) await refreshHeaderStatusDb(it.pengajuanId, db);
     }
   });
-
-  if (isLinkedUtama) {
-    const it = await prisma.finPengajuanItem.findUnique({ where: { id: linkId } });
-    if (it) await refreshHeaderStatusDb(it.pengajuanId);
-  }
 
   await logFinActivity(me.id, "deleteTransaksi", id);
   return { ok: true };
@@ -748,6 +764,25 @@ export async function decideTxChange(
       };
     }
 
+    // Klaim snapshot buku kas yang ditinjau admin: kunci baris transaksi (FOR UPDATE),
+    // lalu bandingkan dengan dataLama. Berlaku untuk ubah dan hapus (review kedua,
+    // transaksi.ts:790). Tanpa kunci, suntingan lain bisa masuk di antara cek dan tulis.
+    const klaimSnapshot = async (db: Prisma.TransactionClient) => {
+      await db.$queryRaw`SELECT "id" FROM "FinTransaksi" WHERE "id" = ${tx.id} FOR UPDATE`;
+      const masih = await db.finTransaksi.findUnique({ where: { id: tx.id } });
+      const snapMasih = masih
+        ? (txSnapshot(mapTx(masih)) as Record<string, unknown>)
+        : null;
+      if (
+        !snapMasih ||
+        Object.keys(dataLama).some(
+          (k) => String(dataLama[k]) !== String(snapMasih[k]),
+        )
+      ) {
+        throw new TxBerubah();
+      }
+    };
+
     if (req.aksi === "EDIT") {
       let noBuktiBaru: string | undefined;
       if (dataBaru.no_bukti !== undefined) {
@@ -768,21 +803,7 @@ export async function decideTxChange(
       }
       const gagal = await jalankanKlaim(async (db) => {
         await klaimPerubahan(db);
-        // Transaksi bisa berubah lagi sejak dicek di atas: pastikan masih sama persis.
-        const masih = await db.finTransaksi.findUnique({
-          where: { id: tx.id },
-        });
-        const snapMasih = masih
-          ? (txSnapshot(mapTx(masih)) as Record<string, unknown>)
-          : null;
-        if (
-          !snapMasih ||
-          Object.keys(dataLama).some(
-            (k) => String(dataLama[k]) !== String(snapMasih[k]),
-          )
-        ) {
-          throw new TxBerubah();
-        }
+        await klaimSnapshot(db);
         if (noBuktiBaru !== undefined) {
           await pastikanNoBuktiBebas(db, [{ id: tx.id, noBukti: noBuktiBaru }]);
         }
@@ -821,6 +842,7 @@ export async function decideTxChange(
     } else {
       const gagal = await jalankanKlaim(async (db) => {
         await klaimPerubahan(db);
+        await klaimSnapshot(db);
         const hapus = await db.finTransaksi.deleteMany({
           where: { id: tx.id },
         });
@@ -836,8 +858,14 @@ export async function decideTxChange(
               catatan: `Transaksi dihapus lewat perubahan periode lalu (${req.id})`,
               transaksiId: "",
               updatedAt: nowTimestamp(),
+              rev: { increment: 1 },
             },
           });
+          const itHapus = await db.finPengajuanItem.findUnique({
+            where: { id: tx.pengajuan_item_id },
+            select: { pengajuanId: true },
+          });
+          if (itHapus) await refreshHeaderStatusDb(itHapus.pengajuanId, db);
         }
       });
       if (gagal) return gagal;
@@ -978,6 +1006,8 @@ export async function addUser(me: FinActor, p: FinParams): Promise<FinResult> {
 
 const RUANG_ADMIN = "fin:admin-aktif";
 class AdminTerakhir extends Error {}
+class CabutDiriSendiri extends Error {}
+class TargetHilang extends Error {}
 
 export async function updateUser(me: FinActor, p: FinParams): Promise<FinResult> {
   if (me.role !== "admin") return { ok: false, error: "Hanya admin" };
@@ -1014,24 +1044,34 @@ export async function updateUser(me: FinActor, p: FinParams): Promise<FinResult>
   }
   if (p.aktif) data.isActive = String(p.aktif).toUpperCase() !== "TIDAK";
 
-  // Temuan 23: jangan biarkan admin aktif terakhir dinonaktifkan atau diturunkan perannya,
-  // dan admin tidak boleh mencabut akses dirinya sendiri.
-  const tetapAdminAktif =
-    (data.role === undefined ? target.role : data.role) === "ADMIN_PUSAT" &&
-    (data.isActive === undefined ? target.isActive : data.isActive) === true;
-  const kehilanganAdmin = target.role === "ADMIN_PUSAT" && target.isActive && !tetapAdminAktif;
-  if (kehilanganAdmin && (target.id === me.prismaUserId || target.legacyUserId === me.id)) {
-    return { ok: false, error: "Tidak bisa menonaktifkan atau menurunkan peran akun sendiri" };
-  }
-
+  // Temuan 23 + review kedua (transaksi.ts:1029): setiap perubahan peran atau status
+  // aktif mengambil kunci admin dulu, lalu membaca ulang target di bawah kunci. Penilaian
+  // "apakah ini mencabut admin aktif" memakai baris terkini, bukan bacaan sebelum kunci.
+  const ubahHakAdmin = data.role !== undefined || data.isActive !== undefined;
   try {
     await prisma.$transaction(async (tx) => {
-      if (kehilanganAdmin) {
+      if (ubahHakAdmin) {
         await kunciRuangNomor(tx, RUANG_ADMIN);
-        const adminLain = await tx.user.count({
-          where: { role: "ADMIN_PUSAT", isActive: true, NOT: { id: target.id } },
-        });
-        if (adminLain < 1) throw new AdminTerakhir();
+        const kini = await tx.user.findUnique({ where: { id: target.id } });
+        if (!kini) throw new TargetHilang();
+        const tetapAdminAktif =
+          (data.role === undefined ? kini.role : data.role) === "ADMIN_PUSAT" &&
+          (data.isActive === undefined ? kini.isActive : data.isActive) ===
+            true;
+        const kehilanganAdmin =
+          kini.role === "ADMIN_PUSAT" && kini.isActive && !tetapAdminAktif;
+        if (kehilanganAdmin) {
+          if (kini.id === me.prismaUserId || kini.legacyUserId === me.id)
+            throw new CabutDiriSendiri();
+          const adminLain = await tx.user.count({
+            where: {
+              role: "ADMIN_PUSAT",
+              isActive: true,
+              NOT: { id: kini.id },
+            },
+          });
+          if (adminLain < 1) throw new AdminTerakhir();
+        }
       }
       await tx.user.update({ where: { id: target.id }, data });
     });
@@ -1039,6 +1079,14 @@ export async function updateUser(me: FinActor, p: FinParams): Promise<FinResult>
     if (e instanceof AdminTerakhir) {
       return { ok: false, error: "Tidak bisa menonaktifkan atau menurunkan admin aktif terakhir" };
     }
+    if (e instanceof CabutDiriSendiri) {
+      return {
+        ok: false,
+        error: "Tidak bisa menonaktifkan atau menurunkan peran akun sendiri",
+      };
+    }
+    if (e instanceof TargetHilang)
+      return { ok: false, error: "User tidak ditemukan" };
     throw e;
   }
   await logFinActivity(me.id, "updateUser", targetId);
@@ -1058,21 +1106,26 @@ export async function deleteUser(me: FinActor, p: FinParams): Promise<FinResult>
   });
   if (!target) return { ok: false, error: "User tidak ditemukan" };
 
-  // Temuan 23: hitung admin lain di bawah kunci, agar dua penghapusan bersamaan
-  // tidak menghabiskan semua admin aktif.
+  // Temuan 23 + review kedua: selalu ambil kunci admin dan baca ulang target di bawah
+  // kunci, karena target bisa dipromosikan atau diaktifkan setelah bacaan pertama.
   try {
     await prisma.$transaction(async (tx) => {
-      if (target.role === "ADMIN_PUSAT" && target.isActive) {
-        await kunciRuangNomor(tx, RUANG_ADMIN);
+      await kunciRuangNomor(tx, RUANG_ADMIN);
+      const kini = await tx.user.findUnique({ where: { id: target.id } });
+      if (!kini) throw new TargetHilang();
+      if (kini.role === "ADMIN_PUSAT" && kini.isActive) {
         const adminLain = await tx.user.count({
-          where: { role: "ADMIN_PUSAT", isActive: true, NOT: { id: target.id } },
+          where: { role: "ADMIN_PUSAT", isActive: true, NOT: { id: kini.id } },
         });
         if (adminLain < 1) throw new AdminTerakhir();
       }
-      await tx.user.delete({ where: { id: target.id } });
+      await tx.user.delete({ where: { id: kini.id } });
     });
   } catch (e) {
-    if (e instanceof AdminTerakhir) return { ok: false, error: "Tidak bisa hapus admin terakhir" };
+    if (e instanceof AdminTerakhir)
+      return { ok: false, error: "Tidak bisa hapus admin terakhir" };
+    if (e instanceof TargetHilang)
+      return { ok: false, error: "User tidak ditemukan" };
     throw e;
   }
   await logFinActivity(me.id, "deleteUser", targetId);

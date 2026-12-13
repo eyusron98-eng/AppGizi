@@ -1,3 +1,4 @@
+import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import type { FinActor, FinParams, FinResult } from "./context";
 import { kunciRuangNomor, listDapurRows, logFinActivity, ruangDapur } from "./context";
@@ -202,9 +203,10 @@ export async function readAllPeriodeDb(dapurId?: string | null): Promise<Periode
 
 export async function findPeriodeCoveringDateDb(
   dapurId: string,
-  tanggal: string
+  tanggal: string,
+  db: Prisma.TransactionClient | typeof prisma = prisma,
 ): Promise<PeriodeDto | null> {
-  const row = await prisma.finPeriode.findFirst({
+  const row = await db.finPeriode.findFirst({
     where: {
       dapurId,
       status: "AKTIF",
@@ -215,15 +217,20 @@ export async function findPeriodeCoveringDateDb(
   return row ? mapPeriode(row) : null;
 }
 
-export async function computeVADb(dapurId: string, periode: PeriodeDto) {
+/** db: berikan klien transaksi bila saldo dibaca di bawah kunci dapur (review kedua, periode.ts:574). */
+export async function computeVADb(
+  dapurId: string,
+  periode: PeriodeDto,
+  db: Prisma.TransactionClient | typeof prisma = prisma,
+) {
   const [vaTopups, pettyTopups, txRows, disetujuiItems] = await Promise.all([
-    prisma.finVATopup.findMany({ where: { dapurId, periodeId: periode.id } }),
-    prisma.finPettyTopup.findMany({ where: { dapurId, periodeId: periode.id } }),
-    prisma.finTransaksi.findMany({
+    db.finVATopup.findMany({ where: { dapurId, periodeId: periode.id } }),
+    db.finPettyTopup.findMany({ where: { dapurId, periodeId: periode.id } }),
+    db.finTransaksi.findMany({
       where: { dapurId, periodeId: periode.id, sumber: "VA" },
       select: { riil: true, unriil: true },
     }),
-    prisma.finPengajuanItem.findMany({
+    db.finPengajuanItem.findMany({
       where: { dapurId, periodeId: periode.id, status: "DISETUJUI" },
       select: { nominal: true, biayaAdmin: true },
     }),
@@ -321,6 +328,13 @@ export async function getActivePeriode(me: FinActor, p: FinParams): Promise<FinR
   };
 }
 
+/** Benar bila teks berbentuk YYYY-MM-DD dan tanggal itu ada di kalender (2026-02-30 ditolak). */
+export function tanggalKalender(t: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(t)) return false;
+  const d = new Date(`${t}T00:00:00Z`);
+  return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === t;
+}
+
 export async function addPeriode(me: FinActor, p: FinParams): Promise<FinResult> {
   if (me.role !== "akuntan") return { ok: false, error: "Hanya akuntan" };
   const dapurId = me.dapur;
@@ -328,6 +342,9 @@ export async function addPeriode(me: FinActor, p: FinParams): Promise<FinResult>
   const tanggalAkhir = String(p.tanggal_akhir || "").substring(0, 10);
   if (!dapurId || !tanggalMulai || !tanggalAkhir) {
     return { ok: false, error: "Field wajib kosong" };
+  }
+  if (!tanggalKalender(tanggalMulai) || !tanggalKalender(tanggalAkhir)) {
+    return { ok: false, error: "Tanggal periode tidak valid (format YYYY-MM-DD)" };
   }
   if (tanggalMulai >= tanggalAkhir) {
     return { ok: false, error: "Tanggal mulai harus sebelum tanggal akhir" };
@@ -389,6 +406,9 @@ export async function updatePeriode(me: FinActor, p: FinParams): Promise<FinResu
 
   const tMulai = p.tanggal_mulai ? String(p.tanggal_mulai).substring(0, 10) : cur.tanggalMulai;
   const tAkhir = p.tanggal_akhir ? String(p.tanggal_akhir).substring(0, 10) : cur.tanggalAkhir;
+  if (!tanggalKalender(tMulai) || !tanggalKalender(tAkhir)) {
+    return { ok: false, error: "Tanggal periode tidak valid (format YYYY-MM-DD)" };
+  }
   if (tMulai >= tAkhir) {
     return { ok: false, error: "Tanggal mulai harus sebelum tanggal akhir" };
   }
@@ -439,19 +459,38 @@ export async function updatePeriode(me: FinActor, p: FinParams): Promise<FinResu
     }
   }
 
-  await prisma.finPeriode.update({
-    where: { id },
-    data: {
-      tanggalMulai: tMulai,
-      tanggalAkhir: tAkhir,
-      penerima: p.penerima !== undefined ? Math.round(Number(p.penerima) || 0) : cur.penerima,
-      saldoVaAwal: saldoBaru,
-      saldoPettyAwal:
-        p.saldoPettyAwal !== undefined ? Number(p.saldoPettyAwal) || 0 : cur.saldoPettyAwal,
-      updatedAt: nowTimestamp(),
-      updatedBy: me.id,
-    },
+  const gagalSimpan = await prisma.$transaction(async (db) => {
+    await kunciRuangNomor(db, ruangDapur(cur.dapurId));
+    const kini = await db.finPeriode.findUnique({ where: { id } });
+    if (!kini || kini.status.toUpperCase() !== "AKTIF")
+      return "Periode sudah ditutup";
+    if (saldoBerubah) {
+      const va = await computeVADb(cur.dapurId, mapPeriode(kini), db);
+      if (va.tersedia + (saldoBaru - kini.saldoVaAwal) < 0) {
+        return "Saldo awal terlalu kecil: VA tersedia akan minus. Muat ulang lalu coba lagi.";
+      }
+    }
+    await db.finPeriode.update({
+      where: { id },
+      data: {
+        tanggalMulai: tMulai,
+        tanggalAkhir: tAkhir,
+        penerima:
+          p.penerima !== undefined
+            ? Math.round(Number(p.penerima) || 0)
+            : cur.penerima,
+        saldoVaAwal: saldoBaru,
+        saldoPettyAwal:
+          p.saldoPettyAwal !== undefined
+            ? Number(p.saldoPettyAwal) || 0
+            : cur.saldoPettyAwal,
+        updatedAt: nowTimestamp(),
+        updatedBy: me.id,
+      },
+    });
+    return "";
   });
+  if (gagalSimpan) return { ok: false, error: gagalSimpan };
 
   await logFinActivity(me.id, "updatePeriode", id);
   if (saldoBerubah) {
@@ -473,10 +512,16 @@ export async function closePeriode(me: FinActor, p: FinParams): Promise<FinResul
   if (!me.dapur || cur.dapurId !== me.dapur) return { ok: false, error: "Bukan periode dapur Anda" };
   if (cur.status.toUpperCase() !== "AKTIF") return { ok: false, error: "Periode sudah ditutup" };
 
-  // Tutup hanya bila masih AKTIF dan milik dapur ini (cek ulang saat menulis).
-  const res = await prisma.finPeriode.updateMany({
-    where: { id, dapurId: me.dapur, status: cur.status },
-    data: { status: "DITUTUP", updatedAt: nowTimestamp(), updatedBy: me.id },
+  // Tutup hanya bila masih AKTIF dan milik dapur ini (cek ulang saat menulis), di bawah
+  // kunci dapur yang juga diambil semua penulis periode (top-up, pengajuan, realisasi),
+  // supaya tidak ada tulisan yang masuk setelah periode ditutup.
+  const dapurId = me.dapur;
+  const res = await prisma.$transaction(async (db) => {
+    await kunciRuangNomor(db, ruangDapur(dapurId));
+    return db.finPeriode.updateMany({
+      where: { id, dapurId, status: cur.status },
+      data: { status: "DITUTUP", updatedAt: nowTimestamp(), updatedBy: me.id },
+    });
   });
   if (res.count !== 1) return { ok: false, error: "Periode berubah saat diproses. Muat ulang lalu coba lagi." };
   await logFinActivity(me.id, "closePeriode", id);
@@ -504,12 +549,27 @@ export async function deletePeriode(me: FinActor, p: FinParams): Promise<FinResu
     };
   }
 
-  const [txDel, vaDel, pettyDel] = await prisma.$transaction([
-    prisma.finTransaksi.deleteMany({ where: { periodeId: id } }),
-    prisma.finVATopup.deleteMany({ where: { periodeId: id } }),
-    prisma.finPettyTopup.deleteMany({ where: { periodeId: id } }),
-    prisma.finPeriode.delete({ where: { id } }),
-  ]);
+  // Hitung ulang pengajuan di bawah kunci dapur yang juga diambil saat membuat pengajuan,
+  // supaya pengajuan baru tidak tertinggal tanpa periode (review kedua, periode.ts:496).
+  const hasil = await prisma.$transaction(async (db) => {
+    await kunciRuangNomor(db, ruangDapur(cur.dapurId));
+    const n =
+      (await db.finPengajuan.count({ where: { periodeId: id } })) +
+      (await db.finPengajuanItem.count({ where: { periodeId: id } }));
+    if (n > 0) return null;
+    const t = await db.finTransaksi.deleteMany({ where: { periodeId: id } });
+    const v = await db.finVATopup.deleteMany({ where: { periodeId: id } });
+    const pt = await db.finPettyTopup.deleteMany({ where: { periodeId: id } });
+    await db.finPeriode.delete({ where: { id } });
+    return [t, v, pt] as const;
+  });
+  if (!hasil) {
+    return {
+      ok: false,
+      error: "Periode ini baru saja dipakai pengajuan dan tidak bisa dihapus.",
+    };
+  }
+  const [txDel, vaDel, pettyDel] = hasil;
 
   await logFinActivity(
     me.id,
@@ -562,16 +622,19 @@ export async function addPettyTopup(me: FinActor, p: FinParams): Promise<FinResu
     return { ok: false, error: "Jumlah top-up harus angka lebih dari 0" };
   }
 
-  const periode = await findPeriodeCoveringDateDb(dapurId, tanggal);
-  if (!periode) return { ok: false, error: "Tanggal di luar periode aktif" };
-
   const id = idUnik("PT");
+  let periodeId = "";
   // Cek saldo dan simpan di bawah kunci dapur, supaya dua top-up bersamaan tidak
   // sama-sama lolos dari saldo yang sama (temuan 34). Saldo dihitung setelah
   // dikurangi pengajuan yang sudah disetujui tapi belum dibayar (temuan 29).
   const gagal = await prisma.$transaction(async (db) => {
     await kunciRuangNomor(db, ruangDapur(dapurId));
-    const va = await computeVADb(dapurId, periode);
+    // Periode aktif dibaca di bawah kunci yang sama dengan tutup periode, supaya top-up
+    // tidak masuk ke periode yang baru saja ditutup (review kedua, periode.ts:565).
+    const periode = await findPeriodeCoveringDateDb(dapurId, tanggal, db);
+    if (!periode) return "Tanggal di luar periode aktif";
+    periodeId = periode.id;
+    const va = await computeVADb(dapurId, periode, db);
     if (jumlah > va.tersedia) {
       return va.tersedia < va.sisaVA
         ? `Saldo VA tidak cukup. Sisa VA ${rupiah(va.sisaVA)}, tetapi ${rupiah(va.sisaVA - va.tersedia)} sudah terikat pengajuan yang disetujui. Yang bisa dipindah: ${rupiah(Math.max(0, va.tersedia))}.`
@@ -593,7 +656,7 @@ export async function addPettyTopup(me: FinActor, p: FinParams): Promise<FinResu
   });
   if (gagal) return { ok: false, error: gagal };
   await logFinActivity(me.id, "addPettyTopup", id);
-  return { ok: true, data: { id, periode_id: periode.id } };
+  return { ok: true, data: { id, periode_id: periodeId } };
 }
 
 export async function getVATopups(me: FinActor, p: FinParams): Promise<FinResult> {
@@ -632,30 +695,34 @@ export async function addVATopup(me: FinActor, p: FinParams): Promise<FinResult>
     return { ok: false, error: "Jumlah top-up harus angka lebih dari 0" };
   }
 
-  const periode = await findPeriodeCoveringDateDb(dapurId, tanggal);
-  if (!periode) return { ok: false, error: "Tanggal di luar periode aktif" };
-
   const bukti = String(p.bukti_url || "").trim();
   if (bukti && !/^https:\/\//.test(bukti)) {
     return { ok: false, error: "Link bukti terima harus diawali https://" };
   }
 
   const id = idUnik("VT");
-  await prisma.finVATopup.create({
-    data: {
-      id,
-      dapurId,
-      periodeId: periode.id,
-      tanggal,
-      jumlah,
-      keterangan: String(p.keterangan || ""),
-      createdAt: nowTimestamp(),
-      createdBy: me.id,
-      noSp2d: String(p.no_sp2d || "").trim(),
-      noKuitansi: String(p.no_kuitansi || "").trim(),
-      buktiUrl: bukti,
-    },
+  const periode = await prisma.$transaction(async (db) => {
+    await kunciRuangNomor(db, ruangDapur(dapurId));
+    const per = await findPeriodeCoveringDateDb(dapurId, tanggal, db);
+    if (!per) return null;
+    await db.finVATopup.create({
+      data: {
+        id,
+        dapurId,
+        periodeId: per.id,
+        tanggal,
+        jumlah,
+        keterangan: String(p.keterangan || ""),
+        createdAt: nowTimestamp(),
+        createdBy: me.id,
+        noSp2d: String(p.no_sp2d || "").trim(),
+        noKuitansi: String(p.no_kuitansi || "").trim(),
+        buktiUrl: bukti,
+      },
+    });
+    return per;
   });
+  if (!periode) return { ok: false, error: "Tanggal di luar periode aktif" };
   await logFinActivity(me.id, "addVATopup", id);
   return { ok: true, data: { id, periode_id: periode.id } };
 }
@@ -682,29 +749,45 @@ export async function addDapur(me: FinActor, p: FinParams): Promise<FinResult> {
   const nama = String(p.nama || "").trim();
   if (!nama) return { ok: false, error: "Nama dapur wajib" };
 
-  const existing = await listDapurRows();
-  let maxNum = 0;
-  for (const d of existing) {
-    const m = d.id.match(/^D(\d+)$/);
-    if (m) maxNum = Math.max(maxNum, parseInt(m[1], 10));
-  }
-  const id = "D" + String(maxNum + 1).padStart(3, "0");
-  const kode = String(p.kode || "").toUpperCase().trim() || id;
-
-  await prisma.sppg.create({
-    data: {
-      code: `SPPG-${kode}-${id}`,
-      finDapurId: id,
-      finKode: kode,
-      name: nama,
-      region: "Jawa Barat",
-      address: String(p.alamat || "").trim() || "-",
-      phone: String(p.telepon || "").trim() || null,
-      email: String(p.email || "").trim() || null,
-      headName: `PIC ${nama}`,
-      nutritionistName: `Ahli Gizi ${nama}`,
-      letterheadNote: `Satuan Pelayanan Pemenuhan Gizi — ${nama}`,
-    },
+  // ID dapur keuangan tidak pernah dipakai ulang: catatan keuangan dan log dapur yang
+  // dihapus masih memakai ID lamanya (review kedua, periode.ts:691). Nomor tertinggi
+  // diambil dari dapur yang ada, semua tabel keuangan, dan log "addDapur", di bawah kunci.
+  const id = await prisma.$transaction(async (db) => {
+    await kunciRuangNomor(db, "fin:dapur-id");
+    const nomor = (s: string | null | undefined) => {
+      const m = String(s || "").match(/^D(\d+)$/);
+      return m ? parseInt(m[1], 10) : 0;
+    };
+    const [sppgs, terpakai, log] = await Promise.all([
+      db.sppg.findMany({ select: { finDapurId: true } }),
+      db.$queryRaw<{ id: string }[]>`
+        SELECT DISTINCT "dapurId" AS id FROM "FinPeriode"
+        UNION SELECT DISTINCT "dapurId" FROM "FinTransaksi"
+        UNION SELECT DISTINCT "dapurId" FROM "FinPengajuan"`,
+      db.finAuditLog.findMany({ where: { action: "addDapur" }, select: { reference: true } }),
+    ]);
+    let maxNum = 0;
+    for (const x of sppgs) maxNum = Math.max(maxNum, nomor(x.finDapurId));
+    for (const x of terpakai) maxNum = Math.max(maxNum, nomor(x.id));
+    for (const x of log) maxNum = Math.max(maxNum, nomor(x.reference));
+    const idBaru = "D" + String(maxNum + 1).padStart(3, "0");
+    const kodeBaru = String(p.kode || "").toUpperCase().trim() || idBaru;
+    await db.sppg.create({
+      data: {
+        code: `SPPG-${kodeBaru}-${idBaru}`,
+        finDapurId: idBaru,
+        finKode: kodeBaru,
+        name: nama,
+        region: "Jawa Barat",
+        address: String(p.alamat || "").trim() || "-",
+        phone: String(p.telepon || "").trim() || null,
+        email: String(p.email || "").trim() || null,
+        headName: `PIC ${nama}`,
+        nutritionistName: `Ahli Gizi ${nama}`,
+        letterheadNote: `Satuan Pelayanan Pemenuhan Gizi — ${nama}`,
+      },
+    });
+    return idBaru;
   });
   await logFinActivity(me.id, "addDapur", id);
   return { ok: true, data: { id } };

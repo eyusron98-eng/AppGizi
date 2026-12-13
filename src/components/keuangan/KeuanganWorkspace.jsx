@@ -3928,7 +3928,7 @@ function RelawanForm({ tx, dapur, toast, onClose, onSaved }) {
     (tetap ? api('getRelawanTetap', { dapur: dapur || '' }) : api('getRelawanBayar', { transaksi_id: tx.id })).then(function(r) {
       if (!r.ok) { toast(r.error, 'error'); onClose(); return; }
       if (tetap && (!r.data.rows || !r.data.rows.length)) setModeUbah(true);
-      setRows((r.data.rows || []).map(function(x) { return { nama: x.nama, tugas: x.tugas, hari: String(x.hari || 1), upah: String(x.upah), metode: x.metode || 'Transfer', hadir: x.hadir !== false }; }));
+      setRows((r.data.rows || []).map(function(x) { return { id: x.id || '', nama: x.nama, tugas: x.tugas, hari: String(x.hari || 1), upah: String(x.upah), metode: x.metode || 'Transfer', hadir: x.hadir !== false }; }));
       setSumber(r.data.sumber);
     });
   }, []);
@@ -3944,7 +3944,7 @@ function RelawanForm({ tx, dapur, toast, onClose, onSaved }) {
   function pakaiTempel() { setRows(rows.filter(function(x) { return x.nama.trim(); }).concat(hasilTempel.map(function(x) { return Object.assign({ hadir: true }, x); }))); setTempel(null); }
   async function simpan() {
     setSaving(true);
-    const kirim = rows.map(function(x) { return { nama: x.nama, tugas: x.tugas, hari: Number(x.hari), upah: Number(x.upah), metode: x.metode, hadir: !!x.hadir }; });
+    const kirim = rows.map(function(x) { return Object.assign(tetap && x.id ? { id: x.id } : {}, { nama: x.nama, tugas: x.tugas, hari: Number(x.hari), upah: Number(x.upah), metode: x.metode, hadir: !!x.hadir }); });
     const r = tetap ? await apiPost('saveRelawanTetap', { dapur: dapur || '', rows: kirim }) : await apiPost('saveRelawanBayar', { transaksi_id: tx.id, rows: kirim });
     setSaving(false);
     if (r.ok) { toast(tetap ? 'Daftar relawan tetap disimpan — dipakai untuk pembayaran honor berikutnya' : 'Daftar relawan disimpan'); onSaved && onSaved(r.data); onClose(); } else toast(r.error, 'error');
@@ -6531,7 +6531,7 @@ async function siapkanKwitansiLpdh(dapurId, tanggal, perlu) {
       if (jn === 'INSENTIF') { if (r.data.insentif.length) doc = await buildKuitansiInsentifPdf(r.data); }
       else { const bag = r.data.rows.filter(function(x) { return x.jenis === jn; }); if (bag.length) doc = await buildKwitansiPdf(Object.assign({}, r.data, { rows: bag })); }
       if (!doc) return;
-      const up = await apiUpload('simpanKwitansiFile', { dapur: dapurId, tanggal: tanggal, jenis: jn, fileData: doc.output('datauristring').split(',')[1] });
+      const up = await apiUpload('simpanKwitansiFile', { dapur: dapurId, tanggal: tanggal, jenis: jn, versi: (r.data.versi || {})[jn] || '', fileData: doc.output('datauristring').split(',')[1] });
       if (!up.ok) { gagal++; SIAPKAN_KW_GALAT.push(jn + ': ' + (up.error || 'gagal')); }
       else if (up.data && up.data.url) urls[jn] = up.data.url;
     } catch (e) { gagal++; SIAPKAN_KW_GALAT.push(jn + ': ' + e.message); }
@@ -6865,7 +6865,7 @@ function KwitansiPage({ session, scope, toast }) {
         if (!bag.length) return;
         try {
           const d2 = await buildKwitansiPdf(Object.assign({}, r.data, { rows: bag }));
-          const up = await apiUpload('simpanKwitansiFile', { dapur: dapurId, tanggal: tanggal, jenis: jn[0], fileData: d2.output('datauristring').split(',')[1] });
+          const up = await apiUpload('simpanKwitansiFile', { dapur: dapurId, tanggal: tanggal, jenis: jn[0], versi: (r.data.versi || {})[jn[0]] || '', fileData: d2.output('datauristring').split(',')[1] });
           if (!up.ok) gagalSimpan++;
         } catch (e) { gagalSimpan++; }
       }));
@@ -8080,7 +8080,7 @@ function RealisasiMassalPage({ session, dapurList, toast }) {
   }
   async function jalankan() {
     setBusy(true);
-    const r = await apiPost('realisasiMassal', Object.assign(payloadDasar(), { eksekusi: true, jumlah_konfirmasi: Number(konfirm) }));
+    const r = await apiPost('realisasiMassal', Object.assign(payloadDasar(), { eksekusi: true, jumlah_konfirmasi: Number(konfirm), token_konfirmasi: (sim && sim.token) || '' }));
     setBusy(false);
     if (r.ok) { setHasil(r.data); setSim(null); setKonfirm(''); toast(r.data.dibuat + ' transaksi dibuat'); } else toast(r.error, 'error');
   }

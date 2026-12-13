@@ -82,5 +82,7 @@ test("Kalkulasi inti Keuangan MBG: nilaiLPDH, bagiRupiah, feeTransfer, nomor kwi
 
   assert.equal(nomorRelawan(1, "CPJ02", "2026-11-16"), "001/TTUR/SPPG-CPJ02/XI/2026");
   assert.equal(nomorBasti(5, "CPK02", "2026-12-01"), "05/BASTI/SPPG-CPK02/XII/2026");
+  // Nomor di atas 99 tidak boleh terpotong menjadi dua digit (review kedua, constants.ts:404).
+  assert.equal(nomorBasti(101, "CPK02", "2026-12-01"), "101/BASTI/SPPG-CPK02/XII/2026");
   assert.equal(terbilang(1250000), "Satu juta dua ratus lima puluh ribu rupiah");
 });

@@ -1,13 +1,16 @@
+import crypto from "node:crypto";
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import type { FinActor, FinParams, FinResult } from "./context";
 import {
   findActiveDapurUser,
   getUserDisplayMaps,
+  kunciRuangNomor,
   listDapurRows,
   logFinActivity,
   NoBuktiBentrok,
   pastikanNoBuktiBebas,
+  ruangDapur,
   siapkanNoBuktiDb,
 } from "./context";
 import {
@@ -40,7 +43,12 @@ import {
   terbilang,
   todayStr,
 } from "./constants";
-import { berkasKeuanganPublik, getAssetDataUrl, uploadToGoogleDrive } from "./drive";
+import {
+  berkasKeuanganPublik,
+  getAssetDataUrl,
+  hapusBerkasDriveBuatanSendiri,
+  uploadToGoogleDrive,
+} from "./drive";
 import {
   computeVADb,
   findPeriodeCoveringDateDb,
@@ -73,6 +81,7 @@ type JejakItem = {
   nominal?: number;
   penerimaId?: string;
   noRek?: string;
+  rev?: number;
 };
 
 /** Ubah satu baris hanya bila status & revisinya masih sama seperti saat dibaca. */
@@ -89,7 +98,12 @@ async function klaimItem(
   if (jejak.nominal !== undefined) where.nominal = jejak.nominal;
   if (jejak.penerimaId !== undefined) where.penerimaId = jejak.penerimaId;
   if (jejak.noRek !== undefined) where.noRek = jejak.noRek;
-  const r = await db.finPengajuanItem.updateMany({ where, data });
+  if (jejak.rev !== undefined) where.rev = jejak.rev;
+  // updatedAt hanya berpresisi detik; rev menutup celah dua ubahan dalam detik yang sama.
+  const r = await db.finPengajuanItem.updateMany({
+    where,
+    data: { ...data, rev: { increment: 1 } },
+  });
   if (r.count !== 1) throw new KonflikData(PESAN_KONFLIK);
 }
 
@@ -100,6 +114,7 @@ function jejakDari(row: {
   nominal: number;
   penerimaId: string;
   noRek: string;
+  rev: number;
 }): JejakItem {
   return {
     id: row.id,
@@ -108,6 +123,7 @@ function jejakDari(row: {
     nominal: row.nominal,
     penerimaId: row.penerimaId,
     noRek: row.noRek,
+    rev: row.rev,
   };
 }
 
@@ -121,6 +137,11 @@ async function denganKlaim(fn: () => Promise<void>): Promise<FinResult | null> {
     }
     throw e;
   }
+}
+
+/** Kuitansi otomatis yang terlanjur dibuat dihapus lagi bila pencatatannya gagal. */
+async function bersihkanKuitansi(ids: string[]): Promise<void> {
+  await Promise.all(ids.map((id) => hapusBerkasDriveBuatanSendiri(id)));
 }
 
 function deriveHeaderStatus(items: { status: string }[]): string {
@@ -244,8 +265,8 @@ async function buatKuitansiAuto(
   tanggal: string,
   noBukti: string,
   nominal: number,
-  me: FinActor
-): Promise<string> {
+  me: FinActor,
+): Promise<{ id: string; url: string }> {
   const [dapurs, ident, head, akn, pic] = await Promise.all([
     listDapurRows(),
     prisma.finIdentitasLPDH.findUnique({ where: { dapurId: it.dapur } }),
@@ -282,7 +303,7 @@ async function buatKuitansiAuto(
     mimeType: "text/html",
     shareAnyone: berkasKeuanganPublik(),
   });
-  return uploaded.url;
+  return uploaded;
 }
 
 // ── Penerima Transfer ─────────────────────────────────────────
@@ -361,6 +382,28 @@ export async function createPengajuan(me: FinActor, p: FinParams): Promise<FinRe
     return { ok: false, error: "Hanya akuntan atau asisten yang dapat membuat pengajuan" };
   }
 
+  // Kirim ulang dengan request_id yang sama mengembalikan pengajuan yang sudah ada,
+  // bahkan bila periodenya sudah ditutup sejak itu (review kedua, pengajuan.ts:392).
+  const reqIdRaw = String(p.request_id || "")
+    .substring(0, 60)
+    .trim();
+  const reqKey = reqIdRaw ? `${me.id}_${reqIdRaw}` : null;
+  if (reqKey) {
+    const dupHead = await prisma.finPengajuan.findUnique({
+      where: { requestId: reqKey },
+    });
+    if (dupHead) {
+      return {
+        ok: true,
+        data: {
+          id: dupHead.id,
+          nomor: dupHead.nomor,
+          backdate: dupHead.status === "MENUNGGU_ADMIN",
+        },
+      };
+    }
+  }
+
   let items: Record<string, unknown>[] = [];
   try {
     const parsed = typeof p.items === "string" ? JSON.parse(p.items) : p.items;
@@ -383,23 +426,6 @@ export async function createPengajuan(me: FinActor, p: FinParams): Promise<FinRe
   const periode = await findPeriodeCoveringDateDb(dapurId, tanggal);
   if (!periode) {
     return { ok: false, error: `Tanggal ${tanggal} di luar periode aktif dapur ini.` };
-  }
-
-  // Idempotency check by request_id
-  const reqIdRaw = String(p.request_id || "").substring(0, 60).trim();
-  const reqKey = reqIdRaw ? `${me.id}_${reqIdRaw}` : null;
-  if (reqKey) {
-    const dupHead = await prisma.finPengajuan.findUnique({ where: { requestId: reqKey } });
-    if (dupHead) {
-      return {
-        ok: true,
-        data: {
-          id: dupHead.id,
-          nomor: dupHead.nomor,
-          backdate: dupHead.status === "MENUNGGU_ADMIN",
-        },
-      };
-    }
   }
 
   const penerimaRows = await prisma.finPenerima.findMany();
@@ -473,75 +499,133 @@ export async function createPengajuan(me: FinActor, p: FinParams): Promise<FinRe
   const mm = tanggal.substring(5, 7);
   const prefix = `BA-PA/${kode}/${yyyy}/${mm}/`;
 
-  const sameMonthHeads = await prisma.finPengajuan.findMany({
-    where: { nomor: { startsWith: prefix } },
-    select: { dapurId: true, tanggal: true, nomor: true },
-  });
-  const sameDay = sameMonthHeads.find((h) => h.dapurId === dapurId && h.tanggal === tanggal);
-  let nomor = "";
-  if (sameDay) {
-    nomor = sameDay.nomor;
-  } else {
-    let maxNo = 0;
-    for (const h of sameMonthHeads) {
-      maxNo = Math.max(maxNo, parseInt(h.nomor.substring(prefix.length), 10) || 0);
-    }
-    nomor = prefix + String(maxNo + 1).padStart(3, "0");
-  }
-
   const pid = idUnik("PA");
   const now = nowTimestamp();
   const isBackdate = tanggal < todayStr();
   const initHeadStatus = isBackdate ? "MENUNGGU_ADMIN" : "MENUNGGU";
   const initItemStatus = isBackdate ? "MENUNGGU_ADMIN" : "DIAJUKAN";
 
-  await prisma.$transaction([
-    prisma.finPengajuan.create({
-      data: {
-        id: pid,
-        nomor,
-        dapurId,
-        periodeId: periode.id,
-        tanggal,
-        status: initHeadStatus,
-        requestId: reqKey,
-        createdAt: now,
-        createdBy: me.id,
-      },
-    }),
-    prisma.finPengajuanItem.createMany({
-      data: items.map((it, idx) => {
-        const pn = penerimaMap[String(it.penerima_id)];
-        const prep = prepared[idx];
-        return {
-          id: `${pid}-${idx + 1}`,
-          pengajuanId: pid,
+  // Satu transaksi di bawah kunci dapur (review kedua, pengajuan.ts:383/392/489 dan
+  // periode.ts:496): periode dicek ulang masih AKTIF (tutup/hapus periode memakai kunci
+  // yang sama), permintaan ganda dengan request_id sama mengembalikan pengajuan yang
+  // sudah ada, dan nomor BA untuk prefiks yang sama dibagikan berurutan.
+  type Hasil =
+    | { id: string; nomor: string; backdate: boolean; ada?: boolean }
+    | { gagal: string };
+  const hasil: Hasil = await prisma
+    .$transaction(async (db): Promise<Hasil> => {
+      await kunciRuangNomor(db, ruangDapur(dapurId));
+      await kunciRuangNomor(db, `fin:ba:${prefix}`);
+      if (reqKey) {
+        const dup = await db.finPengajuan.findUnique({
+          where: { requestId: reqKey },
+        });
+        if (dup)
+          return {
+            id: dup.id,
+            nomor: dup.nomor,
+            backdate: dup.status === "MENUNGGU_ADMIN",
+            ada: true,
+          };
+      }
+      const perKini = await findPeriodeCoveringDateDb(dapurId, tanggal, db);
+      if (!perKini || perKini.id !== periode.id) {
+        return { gagal: `Tanggal ${tanggal} di luar periode aktif dapur ini.` };
+      }
+
+      const sameMonthHeads = await db.finPengajuan.findMany({
+        where: { nomor: { startsWith: prefix } },
+        select: { dapurId: true, tanggal: true, nomor: true },
+      });
+      const sameDay = sameMonthHeads.find(
+        (h) => h.dapurId === dapurId && h.tanggal === tanggal,
+      );
+      let nomor = "";
+      if (sameDay) {
+        nomor = sameDay.nomor;
+      } else {
+        let maxNo = 0;
+        for (const h of sameMonthHeads) {
+          maxNo = Math.max(
+            maxNo,
+            parseInt(h.nomor.substring(prefix.length), 10) || 0,
+          );
+        }
+        nomor = prefix + String(maxNo + 1).padStart(3, "0");
+      }
+
+      await db.finPengajuan.create({
+        data: {
+          id: pid,
+          nomor,
           dapurId,
           periodeId: periode.id,
-          urut: idx + 1,
-          jenis: String(it.jenis),
-          kategori: String(it.kategori),
-          uraian: String(it.uraian).trim(),
-          nominal: Number(it.nominal),
-          penerimaId: pn.id,
-          penerimaNama: pn.nama,
-          bank: pn.bank,
-          noRek: pn.noRek,
-          susulan: Boolean(it.susulan),
-          status: initItemStatus,
-          catatan: catatanPengaju(it.catatan),
-          putaran: 1,
+          tanggal,
+          status: initHeadStatus,
+          requestId: reqKey,
           createdAt: now,
-          updatedAt: now,
-          rincianBahan: prep.rinc,
-          notaUrl: prep.nota,
-          notaNo: prep.notaNo,
-          rencanaRiil: prep.rencanaRiil,
-          biayaAdmin: prep.fee,
-        };
-      }),
-    }),
-  ]);
+          createdBy: me.id,
+        },
+      });
+      await db.finPengajuanItem.createMany({
+        data: items.map((it, idx) => {
+          const pn = penerimaMap[String(it.penerima_id)];
+          const prep = prepared[idx];
+          return {
+            id: `${pid}-${idx + 1}`,
+            pengajuanId: pid,
+            dapurId,
+            periodeId: periode.id,
+            urut: idx + 1,
+            jenis: String(it.jenis),
+            kategori: String(it.kategori),
+            uraian: String(it.uraian).trim(),
+            nominal: Number(it.nominal),
+            penerimaId: pn.id,
+            penerimaNama: pn.nama,
+            bank: pn.bank,
+            noRek: pn.noRek,
+            susulan: Boolean(it.susulan),
+            status: initItemStatus,
+            catatan: catatanPengaju(it.catatan),
+            putaran: 1,
+            createdAt: now,
+            updatedAt: now,
+            rincianBahan: prep.rinc,
+            notaUrl: prep.nota,
+            notaNo: prep.notaNo,
+            rencanaRiil: prep.rencanaRiil,
+            biayaAdmin: prep.fee,
+          };
+        }),
+      });
+      return { id: pid, nomor, backdate: isBackdate };
+    })
+    .catch(async (e: unknown): Promise<Hasil> => {
+      // Dua kiriman ulang yang sama di dapur berbeda tidak berbagi kunci; yang kalah
+      // pada indeks unik requestId membaca pengajuan pemenangnya.
+      if (reqKey && (e as { code?: string })?.code === "P2002") {
+        const menang = await prisma.finPengajuan.findUnique({
+          where: { requestId: reqKey },
+        });
+        if (menang) {
+          return {
+            id: menang.id,
+            nomor: menang.nomor,
+            backdate: menang.status === "MENUNGGU_ADMIN",
+            ada: true,
+          };
+        }
+      }
+      throw e;
+    });
+  if ("gagal" in hasil) return { ok: false, error: hasil.gagal };
+  if (hasil.ada)
+    return {
+      ok: true,
+      data: { id: hasil.id, nomor: hasil.nomor, backdate: hasil.backdate },
+    };
+  const nomor = hasil.nomor;
 
   await logFinActivity(
     me.id,
@@ -830,31 +914,37 @@ export async function updatePengajuanItem(me: FinActor, p: FinParams): Promise<F
   const nextStatus = it.status === "MENUNGGU_ADMIN" ? "MENUNGGU_ADMIN" : "DIAJUKAN";
 
   const gagalEdit = await denganKlaim(() =>
-    klaimItem(prisma, jejakDari(row), {
-      jenis,
-      kategori,
-      uraian: String(p.uraian).trim(),
-      nominal,
-      penerimaId: pn.id,
-      penerimaNama: pn.nama,
-      bank: pn.bank,
-      noRek: pn.noRek,
-      susulan: p.susulan === true || p.susulan === "true",
-      status: nextStatus,
-      putaran: wasRevisi ? it.putaran + 1 : it.putaran,
-      ...(wasRevisi ? { decidedAt: "", decidedBy: "" } : {}),
-      rincianBahan: rinc,
-      notaUrl: nota,
-      notaNo,
-      rencanaRiil,
-      biayaAdmin: fee,
-      updatedAt: nowTimestamp(),
+    prisma.$transaction(async (db) => {
+      await klaimItem(db, jejakDari(row), {
+        jenis,
+        kategori,
+        uraian: String(p.uraian).trim(),
+        nominal,
+        penerimaId: pn.id,
+        penerimaNama: pn.nama,
+        bank: pn.bank,
+        noRek: pn.noRek,
+        susulan: p.susulan === true || p.susulan === "true",
+        status: nextStatus,
+        putaran: wasRevisi ? it.putaran + 1 : it.putaran,
+        ...(wasRevisi ? { decidedAt: "", decidedBy: "" } : {}),
+        rincianBahan: rinc,
+        notaUrl: nota,
+        notaNo,
+        rencanaRiil,
+        biayaAdmin: fee,
+        updatedAt: nowTimestamp(),
+      });
+      await refreshHeaderStatusDb(it.pengajuan_id, db);
     }),
   );
   if (gagalEdit) return gagalEdit;
 
-  await refreshHeaderStatusDb(it.pengajuan_id);
-  await logFinActivity(me.id, wasRevisi ? "ajukanUlangItem" : "updatePengajuanItem", it.id);
+  await logFinActivity(
+    me.id,
+    wasRevisi ? "ajukanUlangItem" : "updatePengajuanItem",
+    it.id,
+  );
   return { ok: true };
 }
 
@@ -875,14 +965,16 @@ export async function batalkanItem(me: FinActor, p: FinParams): Promise<FinResul
   const olehBatal =
     me.role === "asisten" ? "Dibatalkan asisten" : "Dibatalkan akuntan";
   const gagalBatal = await denganKlaim(() =>
-    klaimItem(prisma, jejakDari(row), {
-      status: "DIBATALKAN",
-      catatan: `${olehBatal}${alasan ? ": " + alasan : ""}${it.catatan ? " | " + it.catatan : ""}`,
-      updatedAt: nowTimestamp(),
+    prisma.$transaction(async (db) => {
+      await klaimItem(db, jejakDari(row), {
+        status: "DIBATALKAN",
+        catatan: `${olehBatal}${alasan ? ": " + alasan : ""}${it.catatan ? " | " + it.catatan : ""}`,
+        updatedAt: nowTimestamp(),
+      });
+      await refreshHeaderStatusDb(it.pengajuan_id, db);
     }),
   );
   if (gagalBatal) return gagalBatal;
-  await refreshHeaderStatusDb(it.pengajuan_id);
   await logFinActivity(me.id, "batalkanItem", `${it.id} (${it.status})`);
   return { ok: true };
 }
@@ -996,6 +1088,7 @@ export async function decidePengajuan(me: FinActor, p: FinParams): Promise<FinRe
     pengajuanItemId: string;
   }[] = [];
   const txByItem: Record<string, string> = {};
+  const kuitansiDibuat: string[] = [];
 
   if (disetujuiList.length > 0) {
     const [existingNb, dapurs] = await Promise.all([
@@ -1010,11 +1103,16 @@ export async function decidePengajuan(me: FinActor, p: FinParams): Promise<FinRe
     let seqNo = 0;
 
     for (const it of disetujuiList) {
+      const pakaiFee = it.biaya_admin > 0;
+      // Nomor dan pasangan -ADM-nya dipesan bersama, supaya baris biaya admin tidak bentrok.
+      const bebas = (n: string) =>
+        !dipakai.has(normNB(n)) &&
+        (!pakaiFee || !dipakai.has(normNB(`${n}-ADM`)));
       let nb = "";
       if (
         it.nota_no &&
         !/^[\s\-\u2013\u2014_.\/]*$/.test(it.nota_no) &&
-        !dipakai.has(normNB(it.nota_no))
+        bebas(it.nota_no)
       ) {
         nb = it.nota_no;
       }
@@ -1022,9 +1120,10 @@ export async function decidePengajuan(me: FinActor, p: FinParams): Promise<FinRe
         do {
           seqNo++;
           nb = aw + String(seqNo).padStart(3, "0");
-        } while (dipakai.has(normNB(nb)));
+        } while (!bebas(nb));
       }
       dipakai.add(normNB(nb));
+      if (pakaiFee) dipakai.add(normNB(`${nb}-ADM`));
 
       const riil = butuhRencanaRealisasi(it.jenis, it.kategori)
         ? it.rencana_riil > 0
@@ -1034,8 +1133,11 @@ export async function decidePengajuan(me: FinActor, p: FinParams): Promise<FinRe
       let buktiUrl = String(it.nota_url || "").trim();
       if (!buktiUrl && pakaiKuitansi(it)) {
         try {
-          buktiUrl = await buatKuitansiAuto(it, tglTx, nb, riil, me);
+          const k = await buatKuitansiAuto(it, tglTx, nb, riil, me);
+          kuitansiDibuat.push(k.id);
+          buktiUrl = k.url;
         } catch (e) {
+          await bersihkanKuitansi(kuitansiDibuat);
           return {
             ok: false,
             error: `Gagal membuat kuitansi otomatis: ${(e as Error).message} — coba lagi.`,
@@ -1088,6 +1190,32 @@ export async function decidePengajuan(me: FinActor, p: FinParams): Promise<FinRe
 
   const gagalPutus = await denganKlaim(() =>
     prisma.$transaction(async (db) => {
+      // Kunci dapur dulu (urutan sama dengan top-up dan tutup periode), lalu periksa ulang
+      // periode dan VA di bawah kunci: hasil pemeriksaan di atas bisa sudah usang.
+      await kunciRuangNomor(db, ruangDapur(head.dapurId));
+      const perKini = await db.finPeriode.findUnique({
+        where: { id: head.periodeId },
+      });
+      const masihAktif = !!perKini && perKini.status.toUpperCase() === "AKTIF";
+      if (
+        !masihAktif &&
+        pending.some((it) => map[it.id].status !== "DITOLAK")
+      ) {
+        throw new KonflikData(
+          "Periode pengajuan ini baru saja ditutup. Muat ulang; baris yang tertinggal hanya bisa ditolak.",
+        );
+      }
+      if (totalSetuju > 0 && perKini) {
+        const vaKini = await computeVADb(head.dapurId, mapPeriode(perKini), db);
+        const semuaAdaCatatan = disetujuiList.every(
+          (it) => !!String(map[it.id]?.catatan || "").trim(),
+        );
+        if (totalSetuju > vaKini.tersedia && !semuaAdaCatatan) {
+          throw new KonflikData(
+            `VA tersedia tidak cukup. Disetujui ${rupiah(totalSetuju)}, VA tersedia ${rupiah(vaKini.tersedia)}. Wajib isi catatan persetujuan untuk tetap menyetujui.`,
+          );
+        }
+      }
       if (txToCreate.length) {
         await pastikanNoBuktiBebas(db, txToCreate.map((r) => ({ id: String(r.id), noBukti: String(r.noBukti || "") })));
         await db.finTransaksi.createMany({ data: txToCreate });
@@ -1122,11 +1250,17 @@ export async function decidePengajuan(me: FinActor, p: FinParams): Promise<FinRe
         where: { id: head.id },
         data: { decidedAt: now, decidedBy: me.id },
       });
+      await refreshHeaderStatusDb(head.id, db);
     }),
-  );
-  if (gagalPutus) return gagalPutus;
+  ).catch(async (e) => {
+    await bersihkanKuitansi(kuitansiDibuat);
+    throw e;
+  });
+  if (gagalPutus) {
+    await bersihkanKuitansi(kuitansiDibuat);
+    return gagalPutus;
+  }
 
-  await refreshHeaderStatusDb(head.id);
   await logFinActivity(
     me.id,
     "decidePengajuan",
@@ -1176,6 +1310,15 @@ export async function decideBackdatePengajuan(me: FinActor, p: FinParams): Promi
     const infoAcc = `ACC backdate Admin (${me.nama || me.id})${catatan ? ": " + catatan : ""}`;
     const gagalAcc = await denganKlaim(() =>
       prisma.$transaction(async (db) => {
+        await kunciRuangNomor(db, ruangDapur(head.dapurId));
+        const perKini = await db.finPeriode.findUnique({
+          where: { id: head.periodeId },
+        });
+        if (!perKini || perKini.status.toUpperCase() !== "AKTIF") {
+          throw new KonflikData(
+            "Periode pengajuan ini baru saja ditutup — pengajuan backdate yang tertinggal hanya bisa ditolak",
+          );
+        }
         for (const it of pending) {
           const lama = it.catatan.trim();
           await klaimItem(db, jejakDari(it), {
@@ -1184,10 +1327,10 @@ export async function decideBackdatePengajuan(me: FinActor, p: FinParams): Promi
             updatedAt: now,
           });
         }
+        await refreshHeaderStatusDb(head.id, db);
       }),
     );
     if (gagalAcc) return gagalAcc;
-    await refreshHeaderStatusDb(head.id);
     await logFinActivity(
       me.id,
       "accBackdatePengajuan",
@@ -1213,10 +1356,10 @@ export async function decideBackdatePengajuan(me: FinActor, p: FinParams): Promi
         where: { id: head.id },
         data: { decidedAt: now, decidedBy: me.id },
       });
+      await refreshHeaderStatusDb(head.id, db);
     }),
   );
   if (gagalTolak) return gagalTolak;
-  await refreshHeaderStatusDb(head.id);
   await logFinActivity(
     me.id,
     "tolakBackdatePengajuan",
@@ -1323,9 +1466,12 @@ export async function realisasiItem(me: FinActor, p: FinParams): Promise<FinResu
   }
   const noBukti = nb.value || "";
 
+  const kuitansiDibuat: string[] = [];
   if (sumberBukti === "kuitansi") {
     try {
-      buktiUrl = await buatKuitansiAuto(it, tanggal, noBukti, riil, me);
+      const k = await buatKuitansiAuto(it, tanggal, noBukti, riil, me);
+      kuitansiDibuat.push(k.id);
+      buktiUrl = k.url;
     } catch (e) {
       return {
         ok: false,
@@ -1377,7 +1523,21 @@ export async function realisasiItem(me: FinActor, p: FinParams): Promise<FinResu
 
   const gagalRealisasi = await denganKlaim(() =>
     prisma.$transaction(async (db) => {
-      await pastikanNoBuktiBebas(db, txRows.map((r) => ({ id: String(r.id), noBukti: String(r.noBukti || "") })));
+      // Periode bisa ditutup di antara pemeriksaan di atas dan saat menulis.
+      await kunciRuangNomor(db, ruangDapur(it.dapur));
+      const perKini = await findPeriodeCoveringDateDb(it.dapur, tanggal, db);
+      if (!perKini || perKini.id !== it.periode_id) {
+        throw new KonflikData(
+          "Periode realisasi baru saja berubah atau ditutup. Muat ulang, lalu ulangi.",
+        );
+      }
+      await pastikanNoBuktiBebas(
+        db,
+        txRows.map((r) => ({
+          id: String(r.id),
+          noBukti: String(r.noBukti || ""),
+        })),
+      );
       await db.finTransaksi.createMany({ data: txRows });
       await klaimItem(db, jejakDari(row), {
         status: "TEREALISASI",
@@ -1385,8 +1545,14 @@ export async function realisasiItem(me: FinActor, p: FinParams): Promise<FinResu
         updatedAt: now,
       });
     }),
-  );
-  if (gagalRealisasi) return gagalRealisasi;
+  ).catch(async (e) => {
+    await bersihkanKuitansi(kuitansiDibuat);
+    throw e;
+  });
+  if (gagalRealisasi) {
+    await bersihkanKuitansi(kuitansiDibuat);
+    return gagalRealisasi;
+  }
 
   await logFinActivity(
     me.id,
@@ -1448,7 +1614,16 @@ export async function addBiayaAdmin(me: FinActor, p: FinParams): Promise<FinResu
   };
   const gagalAdm = await denganKlaim(() =>
     prisma.$transaction(async (db) => {
-      await pastikanNoBuktiBebas(db, [{ id: dataAdm.id!, noBukti: String(dataAdm.noBukti) }]);
+      await kunciRuangNomor(db, ruangDapur(tx.dapur));
+      const perKini = await db.finPeriode.findUnique({
+        where: { id: tx.periode_id },
+      });
+      if (!perKini || perKini.status.toUpperCase() !== "AKTIF") {
+        throw new KonflikData("Periode sudah ditutup");
+      }
+      await pastikanNoBuktiBebas(db, [
+        { id: dataAdm.id!, noBukti: String(dataAdm.noBukti) },
+      ]);
       // Dicek ulang di bawah kunci: dua klik bersamaan tidak membuat biaya admin ganda.
       const sudah = await db.finTransaksi.count({
         where: { pengajuanItemId: dataAdm.pengajuanItemId },
@@ -1480,6 +1655,16 @@ interface MutasiDebit {
   ref: string;
   ket: string;
   pakai: string | null;
+  kunci: string;
+}
+
+/** Sidik satu debit mutasi, disimpan di transaksi supaya debit itu tidak dipakai dua kali. */
+function sidikDebit(dapurId: string, d: { tgl: string; nom: number; rek: string; ref: string; ket: string }) {
+  const h = crypto
+    .createHash("sha1")
+    .update([d.tgl, d.nom, d.rek, d.ref, d.ket].join("|"))
+    .digest("hex");
+  return `${dapurId}:${h}`;
 }
 
 interface SiapEntry {
@@ -1491,7 +1676,7 @@ interface SiapEntry {
   riil: number;
   bukti: string;
   fee: number;
-  mutasi?: { tgl: string; ref: string; fee: number };
+  mutasi?: { tgl: string; ref: string; fee: number; kunci: string };
 }
 
 export async function realisasiMassal(me: FinActor, p: FinParams): Promise<FinResult> {
@@ -1671,8 +1856,10 @@ export async function realisasiMassal(me: FinActor, p: FinParams): Promise<FinRe
           ref: String(d.ref || "").substring(0, 30),
           ket: String(d.ket || "").substring(0, 120),
           pakai: null,
+          kunci: "",
         };
       })
+      .map((d) => ({ ...d, kunci: sidikDebit(dapurId, d) }))
       .filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d.tgl) && d.nom > 0)
       // Mutasi yang tumpang tindih mengirim baris yang sama dua kali. Satu transfer bank
       // tidak boleh merealisasi dua pengajuan, jadi salinan identik dibuang (temuan 55).
@@ -1713,8 +1900,25 @@ export async function realisasiMassal(me: FinActor, p: FinParams): Promise<FinRe
     const rekByItem = Object.fromEntries(allDapurItems.map((i) => [i.id, normRek(i.noRek)]));
     const rekSiap = new Set(siap.map((x) => normRek(x.it.no_rek)).filter(Boolean));
 
+    // Realisasi yang sudah menyimpan sidik debitnya tetap memakai debit aslinya, juga bila
+    // mutasi yang sama diunggah ulang; hanya debit yang benar-benar baru yang bebas dicocokkan.
+    const debitTersimpan = new Map(
+      txAdaRaw.filter((t) => t.debitBank).map((t) => [t.debitBank, t.id]),
+    );
+    for (const d of deb) {
+      const txLama = debitTersimpan.get(d.kunci);
+      if (txLama) d.pakai = `TX:${txLama}`;
+    }
+    const txBerSidik = new Set(debitTersimpan.values());
+
     txAda
-      .filter((t) => t.sumber !== "Petty Cash" && !isFeeLink(t.pengajuan_item_id) && dalam(t.tanggal))
+      .filter(
+        (t) =>
+          !txBerSidik.has(t.id) &&
+          t.sumber !== "Petty Cash" &&
+          !isFeeLink(t.pengajuan_item_id) &&
+          dalam(t.tanggal)
+      )
       .sort((a, b) => a.tanggal.localeCompare(b.tanggal))
       .forEach((t) => {
         const rekTx = rekByItem[t.pengajuan_item_id] || "";
@@ -1763,7 +1967,13 @@ export async function realisasiMassal(me: FinActor, p: FinParams): Promise<FinRe
         continue;
       }
       d.pakai = x.it.id;
-      cocok.push({ ...x, fee: d.fee, mutasi: { tgl: d.tgl, ref: d.ref, fee: d.fee } });
+      // Potongan di mutasi tetap disimpan sebagai data, tetapi "jangan catat biaya admin"
+      // membuat biaya yang dibukukan nol (review kedua, pengajuan.ts:1763).
+      cocok.push({
+        ...x,
+        fee: catatAdmin ? d.fee : 0,
+        mutasi: { tgl: d.tgl, ref: d.ref, fee: d.fee, kunci: d.kunci },
+      });
     }
     siap = cocok;
 
@@ -1823,7 +2033,10 @@ export async function realisasiMassal(me: FinActor, p: FinParams): Promise<FinRe
           )
           .reduce((a, x) => a + (Number(x.riil) || 0), 0);
         const baru = siap
-          .filter((x) => x.periode.id === perSampai.id && x.tanggal <= tglSaldo)
+          // Batas saldo bank memakai tanggal debit di bank, bukan tanggal pengajuan.
+          .filter(
+            (x) => x.periode.id === perSampai.id && (x.mutasi?.tgl || x.tanggal) <= tglSaldo
+          )
           .reduce((a, x) => a + x.riil + (x.fee || 0), 0);
         const app = perSampai.saldoVA + tu - keKasKecil - lama - baru;
         cekSaldo = {
@@ -1909,10 +2122,35 @@ export async function realisasiMassal(me: FinActor, p: FinParams): Promise<FinRe
     })
     .sort(urut);
 
+  // Token simulasi mengikat konfirmasi ke isi simulasi itu sendiri (baris, revisi, nomor,
+  // nilai, biaya, debit), bukan hanya jumlahnya (review kedua, pengajuan.ts:1942).
+  const tokenSimulasi = crypto
+    .createHash("sha256")
+    .update(
+      JSON.stringify({
+        dapurId,
+        sertakanTutup,
+        catatAdmin,
+        tanpaMutasi,
+        siap: siap.map((x) => [
+          x.it.id,
+          rawItemById[x.it.id]?.rev ?? 0,
+          x.no_bukti,
+          x.tanggal,
+          x.riil,
+          x.fee,
+          x.mutasi?.kunci || "",
+        ]),
+        perbaiki: perbaiki.map((x) => [x.it.id, x.txId, rawItemById[x.it.id]?.rev ?? 0]),
+      })
+    )
+    .digest("hex");
+
   if (!eksekusi) {
     return {
       ok: true,
       data: {
+        token: tokenSimulasi,
         simulasi: true,
         tanpaMutasi,
         jumlah: siap.length,
@@ -1942,6 +2180,12 @@ export async function realisasiMassal(me: FinActor, p: FinParams): Promise<FinRe
     };
   }
 
+  if (String(p.token_konfirmasi || "") !== tokenSimulasi) {
+    return {
+      ok: false,
+      error: "Data berubah sejak simulasi (baris, nomor, nilai, atau mutasi). Jalankan simulasi lagi.",
+    };
+  }
   if (Number(p.jumlah_konfirmasi) !== siap.length) {
     return {
       ok: false,
@@ -1973,6 +2217,7 @@ export async function realisasiMassal(me: FinActor, p: FinParams): Promise<FinRe
       createdBy: me.id,
       periodeId: x.it.periode_id,
       pengajuanItemId: x.it.id,
+      debitBank: x.mutasi?.kunci || "",
     });
     if (x.fee > 0) {
       adminTotal += x.fee;
@@ -2002,9 +2247,41 @@ export async function realisasiMassal(me: FinActor, p: FinParams): Promise<FinRe
   // Dua realisasi massal bersamaan: yang kedua gagal utuh, bukan mencatat ganda (temuan 9).
   const gagalMassal = await denganKlaim(() =>
     prisma.$transaction(async (db) => {
-      if (txToCreate.length)
-        await pastikanNoBuktiBebas(db, txToCreate.map((r) => ({ id: String(r.id), noBukti: String(r.noBukti || "") })));
+      // Kunci tiap dapur yang tersentuh (urut supaya tidak saling menunggu), lalu pastikan
+      // periodenya masih seperti saat simulasi.
+      const dapurTersentuh = [...new Set(siap.map((x) => x.dapur))].sort();
+      for (const d of dapurTersentuh) await kunciRuangNomor(db, ruangDapur(d));
+      const idPeriode = [...new Set(siap.map((x) => x.it.periode_id))];
+      if (idPeriode.length && !sertakanTutup) {
+        const aktif = await db.finPeriode.count({
+          where: {
+            id: { in: idPeriode },
+            status: { in: ["AKTIF", "aktif", "Aktif"] },
+          },
+        });
+        if (aktif !== idPeriode.length) {
+          throw new KonflikData(
+            "Ada periode yang baru saja ditutup. Jalankan simulasi lagi.",
+          );
+        }
+      }
+      const sidik = siap.map((x) => x.mutasi?.kunci || "").filter(Boolean);
+      if (sidik.length) {
+        const terpakai = await db.finTransaksi.count({ where: { debitBank: { in: sidik } } });
+        if (terpakai) {
+          throw new KonflikData("Sebagian debit mutasi baru saja dipakai realisasi lain. Jalankan simulasi lagi.");
+        }
+      }
+      if (txToCreate.length) {
+        await pastikanNoBuktiBebas(
+          db,
+          txToCreate.map((r) => ({
+            id: String(r.id),
+            noBukti: String(r.noBukti || ""),
+          })),
+        );
         await db.finTransaksi.createMany({ data: txToCreate });
+      }
       for (const u of itemUpdates) {
         await klaimItem(db, u.jejak, {
           status: "TEREALISASI",
