@@ -830,7 +830,13 @@ export default function DriveSyncPage() {
         serat: calcBalita.perPortion.serat,
       });
     }
-    const text = formatWaNutritionDay(logDate || parsed.inferredDate || "", portions);
+    const selectedKitchen = kitchens.find((k) => k.id === kitchenId);
+    const text = formatWaNutritionDay(logDate || parsed.inferredDate || "", portions, {
+      kitchenName: selectedKitchen ? `${selectedKitchen.name}` : undefined,
+      menuTitle: menuTitle || parsed.menuTitleSummary,
+      menuDescription: menuDescription.trim() || undefined,
+      specialNotes: specialNotes.trim() || undefined,
+    });
     if (!text) return;
     await copyTextToClipboard(text);
     setWaLastText(text);
