@@ -27,7 +27,7 @@ export async function GET(request: Request, ctx: { params: Promise<{ id: string 
   // Cari catatan yang merujuk berkas ini untuk mengetahui dapurnya. Pencarian "contains"
   // hanya penyaring awal; kecocokan ditentukan oleh ID Drive yang persis sama (review ketiga).
   const persis = <T extends { url: string }>(rows: T[]) => rows.find((r) => driveFileIdDari(r.url) === id);
-  const [txRows, vaRows, notaRows, kwRows, unggahSendiri] = await Promise.all([
+  const [txRows, vaRows, notaRows, kwRows, unggahSendiri, insentifRows] = await Promise.all([
     prisma.finTransaksi
       .findMany({ where: { buktiUrl: { contains: id } }, select: { dapurId: true, buktiUrl: true }, take: 20 })
       .then((r) => r.map((x) => ({ dapurId: x.dapurId, url: x.buktiUrl }))),
@@ -48,13 +48,26 @@ export async function GET(request: Request, ctx: { params: Promise<{ id: string 
       where: { userId: me.id, action: "uploadBukti", reference: { endsWith: `(${id})` } },
       select: { id: true },
     }),
+    // Kuitansi insentif bertanda tangan yang diunggah PIC (review ketiga, lpdh.ts:688).
+    prisma.finInsentifBayar
+      .findMany({ where: { dataJson: { contains: id } }, select: { dapurId: true, dataJson: true }, take: 20 })
+      .then((r) =>
+        r.map((x) => {
+          let d: Record<string, unknown> = {};
+          try {
+            d = JSON.parse(x.dataJson || "{}");
+          } catch {}
+          return { dapurId: x.dapurId, url: String(d.ttd_file_id || d.ttd_url || "") };
+        }),
+      ),
   ]);
   const tx = persis(txRows);
   const va = persis(vaRows);
   const nota = persis(notaRows);
+  const insentif = persis(insentifRows);
   const kw = kwRows.find((r) => r.fileId === id || driveFileIdDari(r.url) === id);
 
-  const dapurRujukan = [tx, va, nota].filter(Boolean).map((r) => r!.dapurId);
+  const dapurRujukan = [tx, va, nota, insentif].filter(Boolean).map((r) => r!.dapurId);
   let boleh = false;
   if (SEMUA_DAPUR.has(me.role)) {
     boleh = Boolean(dapurRujukan.length || kw || unggahSendiri);

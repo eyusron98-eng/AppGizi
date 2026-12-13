@@ -292,27 +292,63 @@ interface KwContext {
   ttdKepala: boolean;
   kw: Awaited<ReturnType<typeof prisma.finKwitansiHarian.findMany>>;
   ins: TxDto[];
+  /** Kop surat yang tercetak (nama, kode, alamat, telepon, email dapur). */
+  kop: string;
+  /** Rincian insentif yang tercetak per transaksi (penerima, rekening, kategori, rujukan). */
+  insDetail: Record<string, string>;
   file: Record<string, { url: string; sig: string }>;
 }
 
-async function konteksKwDb(dapurId: string, tanggal: string, txHari?: TxDto[]): Promise<KwContext> {
-  const [assetVer, logoVer, ident, akn, pic, aslap, kw, files, txRaw] = await Promise.all([
+async function konteksKwDb(
+  dapurId: string,
+  tanggal: string,
+  txHari?: TxDto[],
+  db: DbKw = prisma,
+): Promise<KwContext> {
+  const [assetVer, logoVer, ident, akn, pic, aslap, kw, files, txRaw, dapurs] = await Promise.all([
     getAssetVersions("TTD_"),
     getAssetVersions(LOGO_KEY),
-    prisma.finIdentitasLPDH.findUnique({ where: { dapurId } }),
+    db.finIdentitasLPDH.findUnique({ where: { dapurId } }),
     findActiveDapurUser(dapurId, "akuntan"),
     findActiveDapurUser(dapurId, "pic"),
     findActiveDapurUser(dapurId, "aslap"),
-    prisma.finKwitansiHarian.findMany({ where: { dapurId, tanggal }, orderBy: { seq: "asc" } }),
-    prisma.finKwitansiFile.findMany({ where: { dapurId, tanggal } }),
+    db.finKwitansiHarian.findMany({ where: { dapurId, tanggal }, orderBy: { seq: "asc" } }),
+    db.finKwitansiFile.findMany({ where: { dapurId, tanggal } }),
     txHari
       ? Promise.resolve(null)
-      : prisma.finTransaksi.findMany({ where: { dapurId, tanggal } }),
+      : db.finTransaksi.findMany({ where: { dapurId, tanggal } }),
+    listDapurRows(),
   ]);
 
   const assetKeys = new Set(assetVer.keys());
   for (const [kunci, v] of logoVer) assetVer.set(kunci, v);
   const tx = txHari || (txRaw || []).map(mapTx);
+  const ins = tx.filter((t) => t.tanggal === tanggal && t.jenis === "Fasilitas SPPG");
+  // Versi arsip dibentuk dari isi yang benar-benar tercetak, termasuk kop surat dan rincian
+  // insentif (review ketiga, dokumen.ts:344).
+  const d = dapurs.find((x) => x.id === dapurId);
+  const kop = [d?.nama || dapurId, d?.kode || "", d?.alamat || "", d?.telepon || "", d?.email || ""].join("~");
+  const insDetail: Record<string, string> = {};
+  const itemIds = ins.map((t) => t.pengajuan_item_id).filter(Boolean);
+  if (itemIds.length) {
+    const items = await db.finPengajuanItem.findMany({ where: { id: { in: itemIds } } });
+    const heads = await db.finPengajuan.findMany({
+      where: { id: { in: [...new Set(items.map((i) => i.pengajuanId))] } },
+      select: { id: true, nomor: true },
+    });
+    const itemMap = new Map(items.map((i) => [i.id, i]));
+    const headMap = new Map(heads.map((h) => [h.id, h.nomor]));
+    for (const t of ins) {
+      const it = itemMap.get(t.pengajuan_item_id);
+      insDetail[t.id] = [
+        t.kategori,
+        it?.penerimaNama || "",
+        it?.bank || "",
+        it?.noRek || "",
+        it && headMap.has(it.pengajuanId) ? `${headMap.get(it.pengajuanId)} #${it.urut}` : "",
+      ].join("~");
+    }
+  }
   const file: Record<string, { url: string; sig: string }> = {};
   for (const f of files) {
     if (/^https:\/\//.test(f.url)) file[f.jenis] = { url: f.url, sig: f.sig || "" };
@@ -331,7 +367,9 @@ async function konteksKwDb(dapurId: string, tanggal: string, txHari?: TxDto[]): 
     ttdAslap: !!(aslap && assetKeys.has(`TTD_${aslap.id}`)),
     ttdKepala: assetKeys.has(`TTD_KEPALA_${dapurId}`),
     kw,
-    ins: tx.filter((t) => t.tanggal === tanggal && t.jenis === "Fasilitas SPPG"),
+    ins,
+    kop,
+    insDetail,
     file,
   };
 }
@@ -346,19 +384,25 @@ function sigKwitansi(k: KwContext, jenis: string): string {
     `P${k.pic?.id || ""}:${k.pic?.nama || ""}:${k.pic ? ver(k.pic.id) : ""}`,
     `L${k.assetVer.get(LOGO_KEY) || ""}`,
     `I${k.identitas}`,
+    `D${k.kop}`,
+    `K${ver(`KEPALA_${k.dapurId}`)}`,
   ];
   let isi: string[];
   if (jenis === "INSENTIF") {
     isi = k.ins
-      .map((t) => [t.id, nilaiLPDH(t), t.no_bukti, t.uraian, t.tanggal].join("~"))
+      .map((t) =>
+        [t.id, nilaiLPDH(t), t.no_bukti, t.uraian, t.tanggal, k.insDetail[t.id] || ""].join("~"),
+      )
       .concat(pejabat);
   } else {
     isi = k.kw
       .filter((x) => x.jenis === jenis)
       .map((x) => {
-        const ttdVer = x.pengganti
-          ? ver(x.parafBy || k.aslap?.id || "")
-          : ver(`P_${x.penerimaId}`);
+        // Sama dengan aturan cadangan saat mencetak: paraf penanda bila ada tanda tangannya,
+        // selain itu tanda tangan aslap dapur.
+        const paraf =
+          x.parafBy && k.assetKeys.has(`TTD_${x.parafBy}`) ? x.parafBy : k.aslap?.id || "";
+        const ttdVer = x.pengganti ? `${paraf}:${ver(paraf)}` : ver(`P_${x.penerimaId}`);
         return [
           x.id,
           x.nominal,
@@ -373,10 +417,7 @@ function sigKwitansi(k: KwContext, jenis: string): string {
           ttdVer,
         ].join("~");
       })
-      .concat(pejabat, [
-        `K${ver(`KEPALA_${k.dapurId}`)}`,
-        `S${k.aslap?.id || ""}:${k.aslap?.nama || ""}`,
-      ]);
+      .concat(pejabat, [`S${k.aslap?.id || ""}:${k.aslap?.nama || ""}`]);
   }
   const t = isi.join("|");
   let h1 = 2166136261;
@@ -400,8 +441,6 @@ function kwitansiPerluList(k: KwContext): string[] {
     );
   });
 }
-
-class NomorKwBentrok extends Error {}
 
 function ruangNomorKw(dapurId: string, tanggal: string) {
   return `fin:kw:${dapurId}:${tanggal.substring(0, 7)}`;
@@ -513,18 +552,29 @@ export async function simpanKwitansiFile(me: FinActor, p: FinParams): Promise<Fi
     shareAnyone: berkasKeuanganPublik(),
   });
 
-  const k = await konteksKwDb(dapurId, tanggal, jenis === "INSENTIF" ? undefined : []);
-  const sig = sigKwitansi(k, jenis);
-  if (sig !== sigAwal) {
+  // Unggahan tetap di luar transaksi; pemeriksaan versi dan penulisan arsip dilakukan
+  // bersama di bawah kunci yang juga dipakai saat kwitansi diterbitkan, jadi unggahan lama
+  // tidak bisa menimpa arsip yang lebih baru (review ketiga, dokumen.ts:516).
+  const now = nowTimestamp();
+  const diterima = await prisma.$transaction(async (db) => {
+    await kunciRuangNomor(db, ruangNomorKw(dapurId, tanggal));
+    const k = await konteksKwDb(dapurId, tanggal, jenis === "INSENTIF" ? undefined : [], db);
+    const sig = sigKwitansi(k, jenis);
+    if (sig !== sigAwal) return false;
+    await db.finKwitansiFile.upsert({
+      where: { dapurId_tanggal_jenis: { dapurId, tanggal, jenis } },
+      update: { url: uploaded.url, fileId: uploaded.id, updatedAt: now, updatedBy: me.id, sig },
+      create: { dapurId, tanggal, jenis, url: uploaded.url, fileId: uploaded.id, updatedAt: now, updatedBy: me.id, sig },
+    });
+    return true;
+  }).catch(async (e) => {
+    await hapusBerkasDriveBuatanSendiri(uploaded.id);
+    throw e;
+  });
+  if (!diterima) {
     await hapusBerkasDriveBuatanSendiri(uploaded.id);
     return { ok: false, error: "Data kwitansi berubah saat PDF diunggah. Muat ulang lalu buat ulang PDF." };
   }
-  const now = nowTimestamp();
-  await prisma.finKwitansiFile.upsert({
-    where: { dapurId_tanggal_jenis: { dapurId, tanggal, jenis } },
-    update: { url: uploaded.url, fileId: uploaded.id, updatedAt: now, updatedBy: me.id, sig },
-    create: { dapurId, tanggal, jenis, url: uploaded.url, fileId: uploaded.id, updatedAt: now, updatedBy: me.id, sig },
-  });
   await logFinActivity(me.id, "simpanKwitansiFile", `${dapurId} ${tanggal} ${jenis}`);
   return { ok: true, data: { url: uploaded.url } };
 }
@@ -543,8 +593,11 @@ export async function getKwitansiCetak(me: FinActor, p: FinParams): Promise<FinR
 
   if (mau("RELAWAN")) await lengkapiNomorRelawanDb(dapurId, tanggal);
 
-  const [k, ident, dapurs, logo] = await Promise.all([
-    konteksKwDb(dapurId, tanggal, mau("INSENTIF") ? undefined : []),
+  // Versi dibaca lebih dulu, gambar sesudahnya: bila logo atau tanda tangan berganti di
+  // antaranya, versinya lebih tua dari gambarnya sehingga arsip ditolak, bukan sebaliknya
+  // (review ketiga, dokumen.ts:1014).
+  const k = await konteksKwDb(dapurId, tanggal, mau("INSENTIF") ? undefined : []);
+  const [ident, dapurs, logo] = await Promise.all([
     prisma.finIdentitasLPDH.findUnique({ where: { dapurId } }),
     listDapurRows(),
     getAssetDataUrl(LOGO_KEY),
@@ -839,65 +892,102 @@ export async function terbitkanKwitansi(me: FinActor, p: FinParams): Promise<Fin
   }
 
   const bulan = tanggal.substring(0, 7);
-  const [hariIni, seqRlAwal, seqBastiAwal, dapurs, akn, aslap, ident, logo] = await Promise.all([
-    prisma.finKwitansiHarian.findMany({ where: { dapurId, tanggal } }),
-    nomorTerakhir(prisma, dapurId, bulan, "RELAWAN"),
-    nomorTerakhir(prisma, dapurId, bulan, "BASTI"),
+  const [dapurs, akn, aslap, ident] = await Promise.all([
     listDapurRows(),
     findActiveDapurUser(dapurId, "akuntan"),
     findActiveDapurUser(dapurId, "aslap"),
     prisma.finIdentitasLPDH.findUnique({ where: { dapurId } }),
-    simpanSaja ? Promise.resolve(null) : getAssetDataUrl(LOGO_KEY),
   ]);
 
   const dapurRow = dapurs.find((d) => d.id === dapurId);
   const kode = dapurRow?.kode || "";
   const aslapId = aslap?.id || "";
 
-  let ttdMap: Record<string, string | null> = {};
-  if (!simpanSaja) {
-    const ttdKeys = masuk
-      .map((m) => `TTD_P_${m.pn.id}`)
-      .concat([`TTD_KEPALA_${dapurId}`, akn ? `TTD_${akn.id}` : "", aslapId ? `TTD_${aslapId}` : "", `TTD_${me.id}`])
-      .filter(Boolean);
-    ttdMap = await getAssetBatch(ttdKeys);
-  }
-
   const urut: Record<string, number> = { RELAWAN: 0, PIC_SEKOLAH: 1, KADER: 2 };
   masuk.sort((x, y) => urut[x.pn.jenis] - urut[y.pn.jenis] || x.pn.nama.localeCompare(y.pn.nama));
 
-  let seqRl = seqRlAwal;
-  let seqBasti = seqBastiAwal;
   const now = nowTimestamp();
+  type HasilKw = {
+    penerima_id: string;
+    jenis: string;
+    nomor: string;
+    nama: string;
+    nama_asli: string;
+    pengganti: string;
+    paraf_aslap: boolean;
+    paraf_by: string;
+    jabatan: string;
+    lembaga: string;
+    pm: number;
+    nominal: number | null;
+    keterangan: string;
+    ttd: string | null;
+  };
+  let hasil: HasilKw[] = [];
   const totalJenis: Record<string, number> = { RELAWAN: 0, PIC_SEKOLAH: 0, KADER: 0 };
 
-  const toCreate: Prisma.FinKwitansiHarianCreateManyInput[] = [];
-  const toUpdate: { id: string; data: Parameters<typeof prisma.finKwitansiHarian.update>[0]["data"] }[] = [];
+  // Kwitansi hari ini, nomor terakhir, dan penulisan dibaca-ditulis di bawah satu kunci
+  // nomor bulan dapur ini, jadi satu penerima tidak bisa mendapat dua kwitansi sehari dan
+  // nominal yang baru diubah akuntan tidak ditimpa simpanan aslap (review ketiga,
+  // dokumen.ts:842 dan 907).
+  await prisma.$transaction(async (db) => {
+    await kunciRuangNomor(db, ruangNomorKw(dapurId, tanggal));
+    const [hariIni, seqRlAwal, seqBastiAwal] = await Promise.all([
+      db.finKwitansiHarian.findMany({ where: { dapurId, tanggal } }),
+      nomorTerakhir(db, dapurId, bulan, "RELAWAN"),
+      nomorTerakhir(db, dapurId, bulan, "BASTI"),
+    ]);
+    let seqRl = seqRlAwal;
+    let seqBasti = seqBastiAwal;
+    const toCreate: Prisma.FinKwitansiHarianCreateManyInput[] = [];
 
-  const hasil = masuk.map((m) => {
-    const ada = hariIni.find((k) => k.penerimaId === m.pn.id);
-    const nomFinal = isAslap && ada && ada.nominal > 0 ? ada.nominal : m.nominal;
-    if (totalJenis[m.pn.jenis] !== undefined) totalJenis[m.pn.jenis] += nomFinal;
+    hasil = [];
+    for (const m of masuk) {
+      const ada = hariIni.find((k) => k.penerimaId === m.pn.id);
+      // Aslap tidak mengubah nominal kwitansi yang sudah ada.
+      const nomFinal = isAslap && ada && ada.nominal > 0 ? ada.nominal : m.nominal;
+      if (totalJenis[m.pn.jenis] !== undefined) totalJenis[m.pn.jenis] += nomFinal;
 
-    let nomor = ada?.nomor || "";
-    let sq = ada?.seq || 0;
-    if (!nomor) {
-      if (m.pn.jenis === "RELAWAN") {
-        seqRl++;
-        sq = seqRl;
-        nomor = nomorRelawan(sq, kode, tanggal);
-      } else {
-        seqBasti++;
-        sq = seqBasti;
-        nomor = nomorBasti(sq, kode, tanggal);
+      let nomor = ada?.nomor || "";
+      let sq = ada?.seq || 0;
+      if (!nomor) {
+        if (m.pn.jenis === "RELAWAN") {
+          seqRl++;
+          sq = seqRl;
+          nomor = nomorRelawan(sq, kode, tanggal);
+        } else {
+          seqBasti++;
+          sq = seqBasti;
+          nomor = nomorBasti(sq, kode, tanggal);
+        }
       }
-    }
-    const parafBy = m.pengganti ? (isAslap ? me.id : ada?.parafBy || aslapId || me.id) : "";
+      const parafBy = m.pengganti ? (isAslap ? me.id : ada?.parafBy || aslapId || me.id) : "";
 
-    if (ada) {
-      toUpdate.push({
-        id: ada.id,
-        data: {
+      if (ada) {
+        await db.finKwitansiHarian.update({
+          where: { id: ada.id },
+          data: {
+            nomor,
+            seq: sq,
+            nama: m.pn.nama,
+            jabatan: m.pn.jabatan,
+            lembaga: m.pn.lembaga,
+            pm: m.pm,
+            ...(isAslap && ada.nominal > 0 ? {} : { nominal: nomFinal }),
+            keterangan: m.keterangan,
+            updatedAt: now,
+            updatedBy: me.id,
+            pengganti: m.pengganti,
+            parafBy,
+          },
+        });
+      } else {
+        toCreate.push({
+          id: idUnik("KW"),
+          dapurId,
+          tanggal,
+          penerimaId: m.pn.id,
+          jenis: m.pn.jenis,
           nomor,
           seq: sq,
           nama: m.pn.nama,
@@ -910,85 +1000,47 @@ export async function terbitkanKwitansi(me: FinActor, p: FinParams): Promise<Fin
           updatedBy: me.id,
           pengganti: m.pengganti,
           parafBy,
-        },
-      });
-    } else {
-      toCreate.push({
-        id: idUnik("KW"),
-        dapurId,
-        tanggal,
-        penerimaId: m.pn.id,
+        });
+      }
+
+      const isSub = !!m.pengganti;
+      hasil.push({
+        penerima_id: m.pn.id,
         jenis: m.pn.jenis,
         nomor,
-        seq: sq,
-        nama: m.pn.nama,
+        nama: isSub ? `${m.pengganti} (pengganti ${m.pn.nama})` : m.pn.nama,
+        nama_asli: m.pn.nama,
+        pengganti: m.pengganti,
+        paraf_aslap: isSub,
+        paraf_by: parafBy,
         jabatan: m.pn.jabatan,
         lembaga: m.pn.lembaga,
         pm: m.pm,
-        nominal: nomFinal,
+        nominal: isAslap ? null : nomFinal,
         keterangan: m.keterangan,
-        updatedAt: now,
-        updatedBy: me.id,
-        pengganti: m.pengganti,
-        parafBy,
+        ttd: null,
       });
     }
 
-    const isSub = !!m.pengganti;
-    return {
-      penerima_id: m.pn.id,
-      jenis: m.pn.jenis,
-      nomor,
-      nama: isSub ? `${m.pengganti} (pengganti ${m.pn.nama})` : m.pn.nama,
-      nama_asli: m.pn.nama,
-      pengganti: m.pengganti,
-      paraf_aslap: isSub,
-      jabatan: m.pn.jabatan,
-      lembaga: m.pn.lembaga,
-      pm: m.pm,
-      nominal: isAslap ? null : nomFinal,
-      keterangan: m.keterangan,
-      ttd: simpanSaja
-        ? null
-        : isSub
-        ? ttdMap[`TTD_${parafBy}`] || (aslapId ? ttdMap[`TTD_${aslapId}`] : null) || null
-        : ttdMap[`TTD_P_${m.pn.id}`] || null,
-    };
-  });
-
-  const toDeleteIds = hariIni.filter((k) => !dipakai.has(k.penerimaId)).map((k) => k.id);
-
-  try {
-   await prisma.$transaction(async (db) => {
-    // Nomor dihitung dari nilai terakhir yang dibaca di atas. Di bawah kunci bulan dapur
-    // ini, pastikan belum ada yang memakai nomor berikutnya sejak itu (temuan 37).
-    await kunciRuangNomor(db, ruangNomorKw(dapurId, tanggal));
-    const [rlKini, bastiKini] = await Promise.all([
-      nomorTerakhir(db, dapurId, bulan, "RELAWAN"),
-      nomorTerakhir(db, dapurId, bulan, "BASTI"),
-    ]);
-    if (rlKini !== seqRlAwal || bastiKini !== seqBastiAwal) {
-      throw new NomorKwBentrok();
-    }
     await catatNomorTerakhir(db, dapurId, bulan, "RELAWAN", seqRl);
     await catatNomorTerakhir(db, dapurId, bulan, "BASTI", seqBasti);
     if (toCreate.length) await db.finKwitansiHarian.createMany({ data: toCreate });
-    for (const u of toUpdate) {
-      await db.finKwitansiHarian.update({ where: { id: u.id }, data: u.data });
-    }
+    const toDeleteIds = hariIni.filter((k) => !dipakai.has(k.penerimaId)).map((k) => k.id);
     if (toDeleteIds.length) {
       await db.finKwitansiHarian.deleteMany({ where: { id: { in: toDeleteIds } } });
     }
-   });
-  } catch (e) {
-    if (e instanceof NomorKwBentrok) {
-      return {
-        ok: false,
-        error: "Kwitansi lain di dapur ini baru saja diterbitkan. Muat ulang, lalu terbitkan lagi.",
-      };
+    // Jenis yang tidak lagi punya kwitansi hari ini tidak boleh menyisakan tautan arsip lama
+    // (review ketiga, dokumen.ts:980).
+    const jenisTersisa = new Set(
+      (await db.finKwitansiHarian.findMany({ where: { dapurId, tanggal }, select: { jenis: true } })).map(
+        (x) => x.jenis,
+      ),
+    );
+    const jenisKosong = JENIS_KW_FILE.filter((j) => j !== "INSENTIF" && !jenisTersisa.has(j));
+    if (jenisKosong.length) {
+      await db.finKwitansiFile.deleteMany({ where: { dapurId, tanggal, jenis: { in: jenisKosong } } });
     }
-    throw e;
-  }
+  });
 
   await logFinActivity(
     me.id,
@@ -1011,10 +1063,24 @@ export async function terbitkanKwitansi(me: FinActor, p: FinParams): Promise<Fin
     };
   }
 
+  // Versi dibaca sebelum gambar diambil, supaya respons tidak memasangkan gambar lama
+  // dengan versi baru (review ketiga, dokumen.ts:1014).
   const kTerbit = await konteksKwDb(dapurId, tanggal, []);
   const versi = Object.fromEntries(
     JENIS_KW_FILE.filter((j) => j !== "INSENTIF").map((j) => [j, sigKwitansi(kTerbit, j)]),
   );
+  const ttdKeys = hasil
+    .map((h) => `TTD_P_${h.penerima_id}`)
+    .concat(hasil.filter((h) => h.paraf_by).map((h) => `TTD_${h.paraf_by}`))
+    .concat([`TTD_KEPALA_${dapurId}`, akn ? `TTD_${akn.id}` : "", aslapId ? `TTD_${aslapId}` : ""])
+    .filter(Boolean);
+  const [ttdMap, logo] = await Promise.all([getAssetBatch(ttdKeys), getAssetDataUrl(LOGO_KEY)]);
+  const rows = hasil.map(({ paraf_by, ...h }) => ({
+    ...h,
+    ttd: h.pengganti
+      ? ttdMap[`TTD_${paraf_by}`] || (aslapId ? ttdMap[`TTD_${aslapId}`] : null) || null
+      : ttdMap[`TTD_P_${h.penerima_id}`] || null,
+  }));
   return {
     ok: true,
     data: {
@@ -1035,7 +1101,7 @@ export async function terbitkanKwitansi(me: FinActor, p: FinParams): Promise<Fin
         nip: ident?.kepalaNip || "",
         ttd: ttdMap[`TTD_KEPALA_${dapurId}`] || null,
       },
-      rows: hasil,
+      rows,
     },
   };
 }

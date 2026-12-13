@@ -165,6 +165,9 @@ export async function siapkanNoBuktiDb(
 
 // ── Nomor bukti: dipesan di dalam transaksi tulis ─────────────
 
+/** Data buku kas berubah di antara pembacaan awal dan penulisan (periode ditutup, baris dihapus). */
+export class BukuKasBerubah extends Error {}
+
 /** Nomor bukti baru saja dipakai baris lain oleh permintaan yang berjalan bersamaan. */
 export class NoBuktiBentrok extends Error {
   constructor(public noBukti: string) {
@@ -215,6 +218,27 @@ export async function pastikanNoBuktiBebas(
 }
 
 /** Jalankan transaksi tulis; bentrok nomor bukti menjadi pesan biasa, bukan galat 500. */
+/**
+ * Di dalam transaksi tulis: kunci dapur, lalu pastikan baris buku kas masih ada,
+ * masih milik dapur dan periode yang sama, dan periodenya masih AKTIF
+ * (review ketiga, transaksi.ts:175 dan pengajuan.ts:1628).
+ */
+export async function kunciBarisBukuKas(
+  db: Prisma.TransactionClient,
+  awal: { id: string; dapurId: string; periodeId: string },
+) {
+  await kunciRuangNomor(db, ruangDapur(awal.dapurId));
+  const kini = await db.finTransaksi.findUnique({ where: { id: awal.id } });
+  if (!kini || kini.dapurId !== awal.dapurId || kini.periodeId !== awal.periodeId) {
+    throw new BukuKasBerubah("Transaksi ini baru saja diubah atau dihapus. Muat ulang, lalu ulangi.");
+  }
+  const per = await db.finPeriode.findUnique({ where: { id: kini.periodeId } });
+  if (!per || per.status.toUpperCase() !== "AKTIF") {
+    throw new BukuKasBerubah("Periode transaksi ini baru saja ditutup. Muat ulang, lalu ulangi.");
+  }
+  return { tx: kini, periode: per };
+}
+
 export async function tulisBukuKas(
   fn: (db: Prisma.TransactionClient) => Promise<void>
 ): Promise<FinResult | null> {
@@ -222,7 +246,9 @@ export async function tulisBukuKas(
     await prisma.$transaction(fn);
     return null;
   } catch (e) {
-    if (e instanceof NoBuktiBentrok) return { ok: false, error: e.message };
+    if (e instanceof NoBuktiBentrok || e instanceof BukuKasBerubah) {
+      return { ok: false, error: e.message };
+    }
     throw e;
   }
 }

@@ -26,7 +26,7 @@ import {
   parseFee,
   rupiah,
 } from "./constants";
-import { deleteAssetFromCache, getExistingAssetKeys } from "./drive";
+import { deleteAssetFromCache, driveFileIdDari, getExistingAssetKeys } from "./drive";
 import { mapPengajuanItem, mapPeriode, mapTx, type PeriodeDto, type TxDto } from "./periode";
 
 export function lpdhDapur(me: FinActor, dapur?: unknown): string | null {
@@ -546,62 +546,55 @@ export async function saveRelawanTetap(me: FinActor, p: FinParams): Promise<FinR
     rows.push(r);
   }
 
-  const lama = await prisma.finDataPenerima.findMany({ where: { dapurId, jenis: "RELAWAN" } });
-  const dipakai = new Set<string>();
+  // Semua ID dicocokkan dan diperiksa dulu, lalu daftar ditulis dalam satu transaksi.
+  // Simpan yang ditolak tidak mengubah apa pun (review ketiga, lpdh.ts:549).
   const now = nowTimestamp();
-
-  for (const r of rows) {
-    // Relawan yang diubah namanya tetap memakai ID lamanya, supaya kuitansi masih menemukan
-    // tanda tangannya (review kedua, lpdh.ts:545). ID dari klien hanya diterima bila memang
-    // relawan dapur ini; selain itu dicocokkan lewat nama, baru dibuat baru.
-    const lewatId = r.id ? lama.find((x) => x.id === r.id && !dipakai.has(x.id)) : undefined;
-    if (r.id && !lewatId) {
-      return { ok: false, error: `Relawan ${r.nama} tidak dikenal di dapur ini. Muat ulang daftar.` };
+  let dihapus: string[] = [];
+  const gagal = await prisma.$transaction(async (db) => {
+    await kunciRuangNomor(db, `fin:relawan:${dapurId}`);
+    const lama = await db.finDataPenerima.findMany({ where: { dapurId, jenis: "RELAWAN" } });
+    const dipakai = new Set<string>();
+    const rencana: { r: RelawanRow; id: string; ada: boolean }[] = [];
+    for (const r of rows) {
+      // Relawan yang diubah namanya tetap memakai ID lamanya, supaya kuitansi masih menemukan
+      // tanda tangannya (review kedua, lpdh.ts:545). ID dari klien hanya diterima bila memang
+      // relawan dapur ini dan belum dipakai baris lain; selain itu dicocokkan lewat nama.
+      const lewatId = r.id ? lama.find((x) => x.id === r.id && !dipakai.has(x.id)) : undefined;
+      if (r.id && !lewatId) return `Relawan ${r.nama} tidak dikenal di dapur ini. Muat ulang daftar.`;
+      const ada =
+        lewatId ||
+        lama.find((x) => !dipakai.has(x.id) && x.nama.toLowerCase() === r.nama.toLowerCase());
+      const id = ada ? ada.id : idUnik("DP");
+      dipakai.add(id);
+      rencana.push({ r, id, ada: !!ada });
     }
-    const ada =
-      lewatId ||
-      lama.find((x) => !dipakai.has(x.id) && x.nama.toLowerCase() === r.nama.toLowerCase());
-    const id = ada ? ada.id : idUnik("DP");
-    dipakai.add(id);
-    if (ada) {
-      await prisma.finDataPenerima.update({
-        where: { id },
-        data: {
-          nama: r.nama,
-          jabatan: r.tugas,
-          nominal: r.upah,
-          metode: r.metode,
-          aktif: r.hadir,
-          updatedAt: now,
-          updatedBy: me.id,
-        },
-      });
-    } else {
-      await prisma.finDataPenerima.create({
-        data: {
-          id,
-          dapurId,
-          jenis: "RELAWAN",
-          nama: r.nama,
-          jabatan: r.tugas,
-          lembaga: "",
-          pm: 0,
-          nominal: r.upah,
-          metode: r.metode,
-          aktif: r.hadir,
-          updatedAt: now,
-          updatedBy: me.id,
-        },
-      });
+    for (const { r, id, ada } of rencana) {
+      const data = {
+        nama: r.nama,
+        jabatan: r.tugas,
+        nominal: r.upah,
+        metode: r.metode,
+        aktif: r.hadir,
+        updatedAt: now,
+        updatedBy: me.id,
+      };
+      if (ada) {
+        await db.finDataPenerima.update({ where: { id }, data });
+      } else {
+        await db.finDataPenerima.create({
+          data: { ...data, id, dapurId, jenis: "RELAWAN", lembaga: "", pm: 0 },
+        });
+      }
     }
-  }
-
-  for (const x of lama) {
-    if (!dipakai.has(x.id)) {
-      await prisma.finDataPenerima.delete({ where: { id: x.id } });
-      await deleteAssetFromCache(`TTD_P_${x.id}`);
+    dihapus = lama.filter((x) => !dipakai.has(x.id)).map((x) => x.id);
+    if (dihapus.length) {
+      await db.finDataPenerima.deleteMany({ where: { id: { in: dihapus } } });
+      await db.finAsset.deleteMany({ where: { key: { in: dihapus.map((id) => `TTD_P_${id}`) } } });
     }
-  }
+    return "";
+  });
+  if (gagal) return { ok: false, error: gagal };
+  for (const id of dihapus) await deleteAssetFromCache(`TTD_P_${id}`);
 
   await logFinActivity(me.id, "saveRelawanTetap", `${dapurId} (${rows.length} orang)`);
   return {
@@ -661,6 +654,10 @@ export async function saveInsentifLPDH(me: FinActor, p: FinParams): Promise<FinR
     ref_va: String(p.ref_va || "").trim(),
   };
   if (prevData.ttd_url) d.ttd_url = prevData.ttd_url;
+  if (prevData.ttd_file_id) d.ttd_file_id = prevData.ttd_file_id;
+  // Status "sudah bertanda tangan" dari unggahan PIC tidak dihapus oleh simpan rincian PPK
+  // (review ketiga, lpdh.ts:652).
+  if (prevData.ttd_url && !d.kuitansi_ttd) d.kuitansi_ttd = prevData.kuitansi_ttd || "Ya";
 
   await db.finInsentifBayar.upsert({
     where: { transaksiId: tx.id },
@@ -689,11 +686,20 @@ export async function saveTtdInsentif(me: FinActor, p: FinParams): Promise<FinRe
   if (!/^https:\/\//.test(url)) {
     return { ok: false, error: "File kuitansi bertanda tangan belum terunggah" };
   }
+  // ID berkas Drive disimpan bersama catatan insentif, supaya rute berkas bisa mengizinkan
+  // akuntan dan PIC dapur ini membukanya tanpa membuat berkas publik (review ketiga, lpdh.ts:688).
+  const fileId = driveFileIdDari(url);
+  if (!fileId) return { ok: false, error: "Link kuitansi bertanda tangan bukan berkas Google Drive" };
 
   await prisma.$transaction(async (db) => {
     await kunciRuangNomor(db, `fin:insentif:${tx.id}`);
     const ada = await db.finInsentifBayar.findUnique({ where: { transaksiId: tx.id } });
-    const d = { ...(bacaJson<Record<string, unknown>>(ada?.dataJson) || {}), ttd_url: url, kuitansi_ttd: "Ya" };
+    const d = {
+      ...(bacaJson<Record<string, unknown>>(ada?.dataJson) || {}),
+      ttd_url: url,
+      ttd_file_id: fileId,
+      kuitansi_ttd: "Ya",
+    };
     await db.finInsentifBayar.upsert({
       where: { transaksiId: tx.id },
       update: { dataJson: JSON.stringify(d), updatedAt: nowTimestamp(), updatedBy: me.id },

@@ -20,6 +20,8 @@ export interface PeriodeDto {
   saldoVA: number;
   saldoPettyAwal: number;
   status: string;
+  /** Penanda versi untuk menolak suntingan dari formulir yang sudah basi. */
+  updated_at?: string;
 }
 
 export interface TxDto {
@@ -83,6 +85,7 @@ export function mapPeriode(r: {
   saldoVaAwal: number;
   saldoPettyAwal: number;
   status: string;
+  updatedAt?: string;
 }): PeriodeDto {
   return {
     id: r.id,
@@ -94,6 +97,7 @@ export function mapPeriode(r: {
     saldoVA: r.saldoVaAwal,
     saldoPettyAwal: r.saldoPettyAwal,
     status: String(r.status || "AKTIF").toUpperCase(),
+    ...(r.updatedAt !== undefined ? { updated_at: r.updatedAt } : {}),
   };
 }
 
@@ -405,70 +409,63 @@ export async function updatePeriode(me: FinActor, p: FinParams): Promise<FinResu
   if (!me.dapur || cur.dapurId !== me.dapur) return { ok: false, error: "Bukan periode dapur Anda" };
   if (cur.status.toUpperCase() !== "AKTIF") return { ok: false, error: "Periode sudah ditutup" };
 
-  const tMulai = p.tanggal_mulai ? String(p.tanggal_mulai).substring(0, 10) : cur.tanggalMulai;
-  const tAkhir = p.tanggal_akhir ? String(p.tanggal_akhir).substring(0, 10) : cur.tanggalAkhir;
-  if (!tanggalKalender(tMulai) || !tanggalKalender(tAkhir)) {
-    return { ok: false, error: "Tanggal periode tidak valid (format YYYY-MM-DD)" };
-  }
-  if (tMulai >= tAkhir) {
-    return { ok: false, error: "Tanggal mulai harus sebelum tanggal akhir" };
-  }
-  if (tMulai !== cur.tanggalMulai || tAkhir !== cur.tanggalAkhir) {
-    // Rentang baru tidak boleh menimpa periode lain dapur ini (temuan 24)...
-    const lain = await prisma.finPeriode.findMany({
-      where: { dapurId: cur.dapurId, NOT: { id } },
-    });
-    const tabrak = lain.find((r) => !(tAkhir < r.tanggalMulai || tMulai > r.tanggalAkhir));
-    if (tabrak) {
-      return { ok: false, error: `Rentang tanggal overlap dengan Periode ${tabrak.periodeNo}` };
-    }
-    // ...dan tidak boleh mengeluarkan catatan yang sudah ada di periode ini (temuan 33).
-    const diLuar = { periodeId: id, OR: [{ tanggal: { lt: tMulai } }, { tanggal: { gt: tAkhir } }] };
-    const [nTx, nVa, nPetty, nPg] = await Promise.all([
-      prisma.finTransaksi.count({ where: diLuar }),
-      prisma.finVATopup.count({ where: diLuar }),
-      prisma.finPettyTopup.count({ where: diLuar }),
-      prisma.finPengajuan.count({ where: diLuar }),
-    ]);
-    const n = nTx + nVa + nPetty + nPg;
-    if (n > 0) {
-      return {
-        ok: false,
-        error: `Ada ${n} catatan (transaksi/top-up/pengajuan) bertanggal di luar rentang baru. Rentang periode harus tetap mencakupnya.`,
-      };
+  for (const k of ["tanggal_mulai", "tanggal_akhir"] as const) {
+    if (p[k] && !tanggalKalender(String(p[k]).substring(0, 10))) {
+      return { ok: false, error: "Tanggal periode tidak valid (format YYYY-MM-DD)" };
     }
   }
-
-  const saldoLama = cur.saldoVaAwal;
-  const saldoBaru =
-    p.saldoVA !== undefined && p.saldoVA !== "" ? Number(p.saldoVA) : saldoLama;
-  if (!Number.isFinite(saldoBaru) || saldoBaru < 0) {
+  const saldoDiminta =
+    p.saldoVA !== undefined && p.saldoVA !== "" ? Number(p.saldoVA) : null;
+  if (saldoDiminta !== null && (!Number.isFinite(saldoDiminta) || saldoDiminta < 0)) {
     return { ok: false, error: "Saldo awal VA tidak valid" };
   }
-  const saldoBerubah = saldoBaru !== saldoLama;
-  if (saldoBerubah) {
-    if (!String(p.alasan || "").trim()) {
-      return { ok: false, error: "Alasan perubahan saldo awal VA wajib diisi" };
-    }
-    const va = await computeVADb(cur.dapurId, mapPeriode(cur));
-    const tersediaBaru = va.tersedia + (saldoBaru - saldoLama);
-    if (tersediaBaru < 0) {
-      return {
-        ok: false,
-        error: `Saldo awal terlalu kecil: VA tersedia akan minus ${rupiah(-tersediaBaru)} (sudah terpakai/disetujui ${rupiah(saldoLama - va.tersedia)}).`,
-      };
-    }
-  }
+  const dimuat = p.dimuat !== undefined ? String(p.dimuat) : null;
 
+  // Semua pemeriksaan memakai baris yang dibaca di bawah kunci dapur, supaya top-up,
+  // transaksi, atau suntingan lain yang masuk bersamaan tidak lolos (review ketiga,
+  // periode.ts:425 dan 467). Kolom yang tidak dikirim memakai nilai baris terkunci itu.
+  let saldoLama = cur.saldoVaAwal;
+  let saldoBaru = cur.saldoVaAwal;
   const gagalSimpan = await prisma.$transaction(async (db) => {
     await kunciRuangNomor(db, ruangDapur(cur.dapurId));
     const kini = await db.finPeriode.findUnique({ where: { id } });
-    if (!kini || kini.status.toUpperCase() !== "AKTIF")
-      return "Periode sudah ditutup";
-    if (saldoBerubah) {
-      const va = await computeVADb(cur.dapurId, mapPeriode(kini), db);
-      if (va.tersedia + (saldoBaru - kini.saldoVaAwal) < 0) {
-        return "Saldo awal terlalu kecil: VA tersedia akan minus. Muat ulang lalu coba lagi.";
+    if (!kini || kini.status.toUpperCase() !== "AKTIF") return "Periode sudah ditutup";
+    if (dimuat !== null && dimuat !== kini.updatedAt) {
+      return "Periode ini baru saja diubah orang lain. Tutup formulir, muat ulang, lalu ulangi.";
+    }
+
+    const tMulai = p.tanggal_mulai ? String(p.tanggal_mulai).substring(0, 10) : kini.tanggalMulai;
+    const tAkhir = p.tanggal_akhir ? String(p.tanggal_akhir).substring(0, 10) : kini.tanggalAkhir;
+    if (tMulai >= tAkhir) return "Tanggal mulai harus sebelum tanggal akhir";
+    if (tMulai !== kini.tanggalMulai || tAkhir !== kini.tanggalAkhir) {
+      // Rentang baru tidak boleh menimpa periode lain dapur ini (temuan 24)...
+      const lain = await db.finPeriode.findMany({
+        where: { dapurId: kini.dapurId, NOT: { id } },
+      });
+      const tabrak = lain.find((r) => !(tAkhir < r.tanggalMulai || tMulai > r.tanggalAkhir));
+      if (tabrak) return `Rentang tanggal overlap dengan Periode ${tabrak.periodeNo}`;
+      // ...dan tidak boleh mengeluarkan catatan yang sudah ada di periode ini (temuan 33).
+      const diLuar = { periodeId: id, OR: [{ tanggal: { lt: tMulai } }, { tanggal: { gt: tAkhir } }] };
+      const [nTx, nVa, nPetty, nPg] = await Promise.all([
+        db.finTransaksi.count({ where: diLuar }),
+        db.finVATopup.count({ where: diLuar }),
+        db.finPettyTopup.count({ where: diLuar }),
+        db.finPengajuan.count({ where: diLuar }),
+      ]);
+      const n = nTx + nVa + nPetty + nPg;
+      if (n > 0) {
+        return `Ada ${n} catatan (transaksi/top-up/pengajuan) bertanggal di luar rentang baru. Rentang periode harus tetap mencakupnya.`;
+      }
+    }
+
+    saldoLama = kini.saldoVaAwal;
+    saldoBaru = saldoDiminta !== null ? saldoDiminta : kini.saldoVaAwal;
+    if (saldoBaru !== saldoLama) {
+      if (!String(p.alasan || "").trim()) return "Alasan perubahan saldo awal VA wajib diisi";
+      const va = await computeVADb(kini.dapurId, mapPeriode(kini), db);
+      const tersediaBaru = va.tersedia + (saldoBaru - saldoLama);
+      if (tersediaBaru < 0) {
+        return `Saldo awal terlalu kecil: VA tersedia akan minus ${rupiah(-tersediaBaru)} (sudah terpakai/disetujui ${rupiah(saldoLama - va.tersedia)}).`;
       }
     }
     await db.finPeriode.update({
@@ -479,12 +476,12 @@ export async function updatePeriode(me: FinActor, p: FinParams): Promise<FinResu
         penerima:
           p.penerima !== undefined
             ? Math.round(Number(p.penerima) || 0)
-            : cur.penerima,
+            : kini.penerima,
         saldoVaAwal: saldoBaru,
         saldoPettyAwal:
           p.saldoPettyAwal !== undefined
             ? Number(p.saldoPettyAwal) || 0
-            : cur.saldoPettyAwal,
+            : kini.saldoPettyAwal,
         updatedAt: nowTimestamp(),
         updatedBy: me.id,
       },
@@ -494,7 +491,7 @@ export async function updatePeriode(me: FinActor, p: FinParams): Promise<FinResu
   if (gagalSimpan) return { ok: false, error: gagalSimpan };
 
   await logFinActivity(me.id, "updatePeriode", id);
-  if (saldoBerubah) {
+  if (saldoBaru !== saldoLama) {
     await logFinActivity(
       me.id,
       "ubahSaldoAwalVA",
@@ -761,10 +758,24 @@ export async function addDapur(me: FinActor, p: FinParams): Promise<FinResult> {
     };
     const [sppgs, terpakai, log] = await Promise.all([
       db.sppg.findMany({ select: { finDapurId: true } }),
+      // Semua tabel keuangan yang menyimpan ID dapur, termasuk identitas LPDH dan rekening.
       db.$queryRaw<{ id: string }[]>`
         SELECT DISTINCT "dapurId" AS id FROM "FinPeriode"
         UNION SELECT DISTINCT "dapurId" FROM "FinTransaksi"
-        UNION SELECT DISTINCT "dapurId" FROM "FinPengajuan"`,
+        UNION SELECT DISTINCT "dapurId" FROM "FinPengajuan"
+        UNION SELECT DISTINCT "dapurId" FROM "FinPengajuanItem"
+        UNION SELECT DISTINCT "dapurId" FROM "FinVATopup"
+        UNION SELECT DISTINCT "dapurId" FROM "FinPettyTopup"
+        UNION SELECT DISTINCT "dapurId" FROM "FinIdentitasLPDH"
+        UNION SELECT DISTINCT "dapurId" FROM "FinDataPenerima"
+        UNION SELECT DISTINCT "dapurId" FROM "FinLPDHHarian"
+        UNION SELECT DISTINCT "dapurId" FROM "FinLPDHSaldo"
+        UNION SELECT DISTINCT "dapurId" FROM "FinRelawanBayar"
+        UNION SELECT DISTINCT "dapurId" FROM "FinInsentifBayar"
+        UNION SELECT DISTINCT "dapurId" FROM "FinRencanaOps"
+        UNION SELECT DISTINCT "dapurId" FROM "FinKwitansiHarian"
+        UNION SELECT DISTINCT "dapurId" FROM "FinKwitansiFile"
+        UNION SELECT DISTINCT "dapurId" FROM "FinPerubahanTx"`,
       db.finAuditLog.findMany({ where: { action: "addDapur" }, select: { reference: true } }),
     ]);
     let maxNum = 0;
@@ -788,9 +799,13 @@ export async function addDapur(me: FinActor, p: FinParams): Promise<FinResult> {
         letterheadNote: `Satuan Pelayanan Pemenuhan Gizi — ${nama}`,
       },
     });
+    // Pemesanan ID ditulis di transaksi yang sama dengan pembuatan dapur, jadi tidak bisa
+    // hilang seperti log biasa yang boleh gagal (review ketiga, periode.ts:767).
+    await db.finAuditLog.create({
+      data: { timestamp: nowTimestamp(), userId: me.id, action: "addDapur", reference: idBaru },
+    });
     return idBaru;
   });
-  await logFinActivity(me.id, "addDapur", id);
   return { ok: true, data: { id } };
 }
 

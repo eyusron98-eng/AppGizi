@@ -11,6 +11,8 @@ import {
   pastikanNoBuktiBebas,
   siapkanNoBuktiDb,
   tulisBukuKas,
+  kunciBarisBukuKas,
+  BukuKasBerubah,
 } from "./context";
 import {
   BIAYA_ADMIN_MAX,
@@ -174,6 +176,15 @@ export async function updateTransaksi(me: FinActor, p: FinParams): Promise<FinRe
     }
 
     const gagalRealisasi = await tulisBukuKas(async (db) => {
+      // Periode bisa ditutup atau baris dihapus sejak pembacaan awal (review ketiga, transaksi.ts:175).
+      const { periode: perKini } = await kunciBarisBukuKas(db, tx);
+      if (
+        p.tanggal !== undefined &&
+        (String(p.tanggal).substring(0, 10) < perKini.tanggalMulai ||
+          String(p.tanggal).substring(0, 10) > perKini.tanggalAkhir)
+      ) {
+        throw new BukuKasBerubah("Rentang periode baru saja berubah. Muat ulang, lalu ulangi.");
+      }
       if (gantiNoBukti) {
         await pastikanNoBuktiBebas(db, [{ id, noBukti: noBuktiFinal }]);
       }
@@ -200,6 +211,15 @@ export async function updateTransaksi(me: FinActor, p: FinParams): Promise<FinRe
   }
 
   const gagalUbah = await tulisBukuKas(async (db) => {
+    // Periode bisa ditutup atau baris dihapus sejak pembacaan awal (review ketiga, transaksi.ts:175).
+    const { periode: perKini } = await kunciBarisBukuKas(db, tx);
+    if (
+      p.tanggal !== undefined &&
+      (String(p.tanggal).substring(0, 10) < perKini.tanggalMulai ||
+        String(p.tanggal).substring(0, 10) > perKini.tanggalAkhir)
+    ) {
+      throw new BukuKasBerubah("Rentang periode baru saja berubah. Muat ulang, lalu ulangi.");
+    }
     if (gantiNoBukti) {
       await pastikanNoBuktiBebas(db, [{ id, noBukti: noBuktiFinal }]);
     }
@@ -248,7 +268,10 @@ export async function deleteTransaksi(me: FinActor, p: FinParams): Promise<FinRe
   const linkId = tx.pengajuanItemId || "";
   const isLinkedUtama = !!(linkId && !linkId.startsWith("DARURAT") && !isFeeLink(linkId));
 
-  await prisma.$transaction(async (db) => {
+  const gagalHapus = await tulisBukuKas(async (db) => {
+    // Dikunci per dapur seperti addBiayaAdmin, supaya biaya admin tidak tertinggal
+    // tanpa induk dan periode yang baru ditutup tidak ikut berubah (review ketiga).
+    await kunciBarisBukuKas(db, tx);
     await db.finTransaksi.delete({ where: { id } });
     if (isLinkedUtama) {
       await db.finTransaksi.deleteMany({
@@ -270,6 +293,7 @@ export async function deleteTransaksi(me: FinActor, p: FinParams): Promise<FinRe
       if (it) await refreshHeaderStatusDb(it.pengajuanId, db);
     }
   });
+  if (gagalHapus) return gagalHapus;
 
   await logFinActivity(me.id, "deleteTransaksi", id);
   return { ok: true };

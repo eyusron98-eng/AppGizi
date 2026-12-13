@@ -3,7 +3,9 @@ import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import type { FinActor, FinParams, FinResult } from "./context";
 import {
+  BukuKasBerubah,
   findActiveDapurUser,
+  kunciBarisBukuKas,
   getUserDisplayMaps,
   kunciRuangNomor,
   listDapurRows,
@@ -132,7 +134,7 @@ async function denganKlaim(fn: () => Promise<void>): Promise<FinResult | null> {
     await fn();
     return null;
   } catch (e) {
-    if (e instanceof KonflikData || e instanceof NoBuktiBentrok) {
+    if (e instanceof KonflikData || e instanceof NoBuktiBentrok || e instanceof BukuKasBerubah) {
       return { ok: false, error: e.message };
     }
     throw e;
@@ -1531,6 +1533,23 @@ export async function realisasiItem(me: FinActor, p: FinParams): Promise<FinResu
           "Periode realisasi baru saja berubah atau ditutup. Muat ulang, lalu ulangi.",
         );
       }
+      // Baris hasil impor Sheet bisa sudah punya transaksi tanpa tautan balik.
+      // Jangan buat baris buku kas kedua untuk item yang sama (review ketiga, pengajuan.ts:1541).
+      const sudahAda = await db.finTransaksi.findMany({
+        where: {
+          dapurId: it.dapur,
+          pengajuanItemId: { in: [it.id, BIAYA_ADMIN_PREFIX + it.id] },
+        },
+        select: { noBukti: true },
+        take: 2,
+      });
+      if (sudahAda.length) {
+        throw new KonflikData(
+          `Baris ini sudah tercatat di buku kas (no. bukti ${sudahAda
+            .map((r) => r.noBukti || "-")
+            .join(", ")}) tapi belum tertaut. Muat ulang; bila masih muncul, hubungi admin untuk merapikan tautannya.`,
+        );
+      }
       await pastikanNoBuktiBebas(
         db,
         txRows.map((r) => ({
@@ -1614,13 +1633,15 @@ export async function addBiayaAdmin(me: FinActor, p: FinParams): Promise<FinResu
   };
   const gagalAdm = await denganKlaim(() =>
     prisma.$transaction(async (db) => {
-      await kunciRuangNomor(db, ruangDapur(tx.dapur));
-      const perKini = await db.finPeriode.findUnique({
-        where: { id: tx.periode_id },
-      });
-      if (!perKini || perKini.status.toUpperCase() !== "AKTIF") {
-        throw new KonflikData("Periode sudah ditutup");
+      // Induknya dibaca ulang di bawah kunci dapur: deleteTransaksi memakai kunci yang sama,
+      // jadi biaya admin tidak bisa tercatat untuk transaksi yang baru dihapus (review ketiga).
+      const { tx: induk } = await kunciBarisBukuKas(db, txRow);
+      if (induk.pengajuanItemId !== txRow.pengajuanItemId) {
+        throw new KonflikData(PESAN_KONFLIK);
       }
+      dataAdm.tanggal = induk.tanggal;
+      dataAdm.noBukti = `${induk.noBukti}-ADM`;
+      dataAdm.buktiUrl = induk.buktiUrl;
       await pastikanNoBuktiBebas(db, [
         { id: dataAdm.id!, noBukti: String(dataAdm.noBukti) },
       ]);
@@ -1665,6 +1686,40 @@ function sidikDebit(dapurId: string, d: { tgl: string; nom: number; rek: string;
     .update([d.tgl, d.nom, d.rek, d.ref, d.ket].join("|"))
     .digest("hex");
   return `${dapurId}:${h}`;
+}
+
+/**
+ * Sidik semua masukan saldo yang ditampilkan di simulasi (saldo awal VA, top-up VA,
+ * pemindahan ke kas kecil, transaksi VA). Konfirmasi ditolak bila sidik ini berubah
+ * sesudah admin melihatnya (review ketiga, pengajuan.ts:2127).
+ */
+async function sidikMasukanSaldo(db: ItemDb, periodeIds: string[]): Promise<string> {
+  const ids = [...new Set(periodeIds)].filter(Boolean).sort();
+  if (!ids.length) return "";
+  const [per, va, petty, tx] = await Promise.all([
+    db.finPeriode.findMany({
+      where: { id: { in: ids } },
+      select: { id: true, saldoVaAwal: true, tanggalMulai: true, tanggalAkhir: true, status: true },
+    }),
+    db.finVATopup.findMany({ where: { periodeId: { in: ids } } }),
+    db.finPettyTopup.findMany({ where: { periodeId: { in: ids } } }),
+    db.finTransaksi.findMany({
+      where: { periodeId: { in: ids }, sumber: "VA" },
+      select: { id: true, tanggal: true, tanggalBank: true, riil: true, unriil: true, pengajuanItemId: true },
+    }),
+  ]);
+  const urut = <T extends { id: string }>(a: T[]) => [...a].sort((x, y) => x.id.localeCompare(y.id));
+  return crypto
+    .createHash("sha256")
+    .update(
+      JSON.stringify([
+        urut(per).map((r) => [r.id, r.saldoVaAwal, r.tanggalMulai, r.tanggalAkhir, r.status]),
+        urut(va).map((r) => [r.id, r.periodeId, r.tanggal, r.jumlah]),
+        urut(petty).map((r) => [r.id, r.periodeId, r.tanggal, r.jumlah]),
+        urut(tx).map((r) => [r.id, r.tanggal, r.tanggalBank, r.riil, r.unriil, r.pengajuanItemId]),
+      ]),
+    )
+    .digest("hex");
 }
 
 interface SiapEntry {
@@ -1798,22 +1853,6 @@ export async function realisasiMassal(me: FinActor, p: FinParams): Promise<FinRe
       continue;
     }
 
-    const kode = dapurMap[it.dapur]?.kode || it.dapur;
-    let nb = "";
-    if (it.nota_no && !dipakai.has(normNB(it.nota_no)) && !/^[\s\-–—_.\/]*$/.test(it.nota_no)) {
-      nb = it.nota_no;
-    }
-    if (!nb) {
-      const aw = `${kode}-${h.tanggal.replace(/-/g, "")}-`;
-      let n = perNo[aw] || 0;
-      do {
-        n++;
-        nb = aw + String(n).padStart(3, "0");
-      } while (dipakai.has(normNB(nb)));
-      perNo[aw] = n;
-    }
-    dipakai.add(normNB(nb));
-
     const riil = butuhRencanaRealisasi(it.jenis, it.kategori)
       ? it.rencana_riil > 0
         ? it.rencana_riil
@@ -1830,7 +1869,8 @@ export async function realisasiMassal(me: FinActor, p: FinParams): Promise<FinRe
       it,
       dapur: it.dapur,
       tanggal: h.tanggal,
-      no_bukti: nb,
+      // Nomor bukti dibagikan sesudah biaya akhir diketahui (lihat di bawah).
+      no_bukti: "",
       periode: per,
       riil,
       bukti: it.nota_url || "",
@@ -1841,9 +1881,12 @@ export async function realisasiMassal(me: FinActor, p: FinParams): Promise<FinRe
   // Pencocokan mutasi bank jika mode mutasi
   let mutasiSummary: Record<string, unknown> | null = null;
   let cekSaldo: Record<string, unknown> | null = null;
+  let periodeCekSaldo = "";
   if (mutasi) {
     let debitGanda = 0;
-    const sudahAda = new Set<string>();
+    let debitBiayaBentrok = 0;
+    const biayaPerSidik = new Map<string, number>();
+    const sidikBentrok = new Set<string>();
     const deb: MutasiDebit[] = (mutasi.debit || [])
       .map((raw, i) => {
         const d = (raw || {}) as Record<string, unknown>;
@@ -1862,15 +1905,23 @@ export async function realisasiMassal(me: FinActor, p: FinParams): Promise<FinRe
       .map((d) => ({ ...d, kunci: sidikDebit(dapurId, d) }))
       .filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d.tgl) && d.nom > 0)
       // Mutasi yang tumpang tindih mengirim baris yang sama dua kali. Satu transfer bank
-      // tidak boleh merealisasi dua pengajuan, jadi salinan identik dibuang (temuan 55).
+      // tidak boleh merealisasi dua pengajuan, jadi salinan dibuang (temuan 55). Salinan
+      // dikenali dari sidik yang juga disimpan di transaksi; salinan dengan biaya berbeda
+      // tidak bisa dipastikan, jadi debit itu tidak dipakai sama sekali (review ketiga, pengajuan.ts:1867).
       .filter((d) => {
-        const kunci = `${d.tgl}|${d.nom}|${d.rek}|${d.fee}|${d.ref}|${d.ket}`;
-        if (sudahAda.has(kunci)) {
-          debitGanda++;
-          return false;
+        const fee = biayaPerSidik.get(d.kunci);
+        if (fee === undefined) {
+          biayaPerSidik.set(d.kunci, d.fee);
+          return true;
         }
-        sudahAda.add(kunci);
-        return true;
+        debitGanda++;
+        if (fee !== d.fee) sidikBentrok.add(d.kunci);
+        return false;
+      })
+      .filter((d) => {
+        if (!sidikBentrok.has(d.kunci)) return true;
+        debitBiayaBentrok++;
+        return false;
       });
 
     const tgls = deb.map((d) => d.tgl).sort();
@@ -1993,6 +2044,7 @@ export async function realisasiMassal(me: FinActor, p: FinParams): Promise<FinRe
       rekTidakTerbaca: rekKosong.slice(0, 60),
       nRekTidakTerbaca: rekKosong.length,
       debitGanda,
+      debitBiayaBentrok,
       diluarMutasi: luar.length,
       nilaiDiluar: jml(luar),
       sisaDebit: sisa.slice(0, 60).map((d) => ({
@@ -2019,6 +2071,7 @@ export async function realisasiMassal(me: FinActor, p: FinParams): Promise<FinRe
         (x) => tglSaldo >= x.tanggal_mulai && tglSaldo <= x.tanggal_akhir
       );
       if (perSampai) {
+        periodeCekSaldo = perSampai.id;
         // Hanya rekening VA: tanpa saldo awal kas kecil dan belanja kas kecil, dikurangi
         // pemindahan VA ke kas kecil, memakai nilai yang benar-benar keluar (temuan 17).
         const tu = vaTopupsAll
@@ -2027,9 +2080,14 @@ export async function realisasiMassal(me: FinActor, p: FinParams): Promise<FinRe
         const keKasKecil = pettyTopupsAll
           .filter((x) => x.periodeId === perSampai.id && x.tanggal <= tglSaldo)
           .reduce((a, x) => a + x.jumlah, 0);
-        const lama = txAda
+        // Transaksi yang dicocokkan dengan mutasi memakai tanggal debit di bank, sama dengan
+        // sisi "baru" di bawah (review ketiga, pengajuan.ts:2220).
+        const lama = txAdaRaw
           .filter(
-            (x) => x.periode_id === perSampai.id && x.sumber === "VA" && x.tanggal <= tglSaldo
+            (x) =>
+              x.periodeId === perSampai.id &&
+              x.sumber === "VA" &&
+              (x.tanggalBank || x.tanggal) <= tglSaldo
           )
           .reduce((a, x) => a + (Number(x.riil) || 0), 0);
         const baru = siap
@@ -2047,6 +2105,32 @@ export async function realisasiMassal(me: FinActor, p: FinParams): Promise<FinRe
           selisih: app - saldoAkhirBank,
         };
       }
+    }
+  }
+
+  // Nomor bukti dibagikan sesudah biaya akhir (termasuk biaya dari mutasi) diketahui.
+  // Baris berbiaya memesan nomornya sekaligus nomor "-ADM", seperti persetujuan biasa
+  // (review ketiga, pengajuan.ts:1801).
+  {
+    const bebas = (nb: string, fee: number) =>
+      !dipakai.has(normNB(nb)) && (!(fee > 0) || !dipakai.has(normNB(`${nb}-ADM`)));
+    for (const x of siap) {
+      const kode = dapurMap[x.dapur]?.kode || x.dapur;
+      const nota = x.it.nota_no;
+      let nb = "";
+      if (nota && !/^[\s\-–—_.\/]*$/.test(nota) && bebas(nota, x.fee)) nb = nota;
+      if (!nb) {
+        const aw = `${kode}-${x.tanggal.replace(/-/g, "")}-`;
+        let n = perNo[aw] || 0;
+        do {
+          n++;
+          nb = aw + String(n).padStart(3, "0");
+        } while (!bebas(nb, x.fee));
+        perNo[aw] = n;
+      }
+      dipakai.add(normNB(nb));
+      if (x.fee > 0) dipakai.add(normNB(`${nb}-ADM`));
+      x.no_bukti = nb;
     }
   }
 
@@ -2123,7 +2207,10 @@ export async function realisasiMassal(me: FinActor, p: FinParams): Promise<FinRe
     .sort(urut);
 
   // Token simulasi mengikat konfirmasi ke isi simulasi itu sendiri (baris, revisi, nomor,
-  // nilai, biaya, debit), bukan hanya jumlahnya (review kedua, pengajuan.ts:1942).
+  // nilai, biaya, debit), bukan hanya jumlahnya (review kedua, pengajuan.ts:1942),
+  // dan ke saldo yang ditampilkan beserta masukannya (review ketiga, pengajuan.ts:2127).
+  const periodeSaldo = [...Object.keys(ringkasMap), periodeCekSaldo].filter(Boolean);
+  const saldoMasukan = await sidikMasukanSaldo(prisma, periodeSaldo);
   const tokenSimulasi = crypto
     .createHash("sha256")
     .update(
@@ -2142,6 +2229,9 @@ export async function realisasiMassal(me: FinActor, p: FinParams): Promise<FinRe
           x.mutasi?.kunci || "",
         ]),
         perbaiki: perbaiki.map((x) => [x.it.id, x.txId, rawItemById[x.it.id]?.rev ?? 0]),
+        saldo,
+        cekSaldo,
+        saldoMasukan,
       })
     )
     .digest("hex");
@@ -2218,6 +2308,7 @@ export async function realisasiMassal(me: FinActor, p: FinParams): Promise<FinRe
       periodeId: x.it.periode_id,
       pengajuanItemId: x.it.id,
       debitBank: x.mutasi?.kunci || "",
+      tanggalBank: x.mutasi?.tgl || "",
     });
     if (x.fee > 0) {
       adminTotal += x.fee;
@@ -2249,7 +2340,12 @@ export async function realisasiMassal(me: FinActor, p: FinParams): Promise<FinRe
     prisma.$transaction(async (db) => {
       // Kunci tiap dapur yang tersentuh (urut supaya tidak saling menunggu), lalu pastikan
       // periodenya masih seperti saat simulasi.
-      const dapurTersentuh = [...new Set(siap.map((x) => x.dapur))].sort();
+      const dapurTersentuh = [
+        ...new Set([
+          ...siap.map((x) => x.dapur),
+          ...periodeSaldo.map((id) => periodeMap[id]?.dapur).filter(Boolean),
+        ]),
+      ].sort();
       for (const d of dapurTersentuh) await kunciRuangNomor(db, ruangDapur(d));
       const idPeriode = [...new Set(siap.map((x) => x.it.periode_id))];
       if (idPeriode.length && !sertakanTutup) {
@@ -2265,7 +2361,16 @@ export async function realisasiMassal(me: FinActor, p: FinParams): Promise<FinRe
           );
         }
       }
+      // Saldo yang dilihat admin harus masih sama saat ditulis, dibaca di bawah kunci dapur.
+      if ((await sidikMasukanSaldo(db, periodeSaldo)) !== saldoMasukan) {
+        throw new KonflikData(
+          "Saldo VA berubah sejak simulasi (mis. ada top-up atau transaksi baru). Jalankan simulasi lagi.",
+        );
+      }
       const sidik = siap.map((x) => x.mutasi?.kunci || "").filter(Boolean);
+      if (new Set(sidik).size !== sidik.length) {
+        throw new KonflikData("Satu debit mutasi terpakai dua kali di simulasi ini. Jalankan simulasi lagi.");
+      }
       if (sidik.length) {
         const terpakai = await db.finTransaksi.count({ where: { debitBank: { in: sidik } } });
         if (terpakai) {

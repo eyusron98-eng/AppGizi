@@ -105,6 +105,31 @@ async function importAll() {
   // 1. Dapur -> Sppg
   const dapurRows = readSheetRows("Dapur", "A1:F500").slice(1).filter((r) => str(r[0]));
   const dapurToSppgId = new Map<string, string>();
+  // Dua dapur dengan kode sama tidak boleh digabung ke satu Sppg (review ketiga, import:116).
+  // Diperiksa dulu untuk semua baris, sebelum ada catatan yang diubah.
+  {
+    const kodeKe = new Map<string, string>();
+    for (const r of dapurRows) {
+      const id = str(r[0]);
+      const kode = str(r[3]) || id;
+      const lain = kodeKe.get(kode);
+      if (lain && lain !== id) {
+        throw new Error(`Kode dapur "${kode}" dipakai ${lain} dan ${id} di Sheet. Perbaiki dulu sebelum impor.`);
+      }
+      kodeKe.set(kode, id);
+    }
+    for (const [kode, id] of kodeKe) {
+      const pemilik = await prisma.sppg.findFirst({
+        where: { finKode: kode, finDapurId: { not: null }, NOT: { finDapurId: { in: ["", id] } } },
+        select: { finDapurId: true },
+      });
+      if (pemilik) {
+        throw new Error(
+          `Kode dapur "${kode}" untuk ${id} sudah dipakai dapur ${pemilik.finDapurId} di database. Perbaiki dulu sebelum impor.`,
+        );
+      }
+    }
+  }
   for (const r of dapurRows) {
     const finDapurId = str(r[0]);
     const nama = str(r[1]) || `SPPG ${finDapurId}`;
@@ -113,9 +138,12 @@ async function importAll() {
     const telepon = str(r[4]) || null;
     const email = str(r[5]) || null;
 
-    const existing = await prisma.sppg.findFirst({
-      where: { OR: [{ finDapurId }, { finKode: kode }] },
-    });
+    // ID dapur dicocokkan dulu; kode hanya untuk Sppg yang belum punya ID dapur.
+    const existing =
+      (await prisma.sppg.findFirst({ where: { finDapurId } })) ||
+      (await prisma.sppg.findFirst({
+        where: { finKode: kode, OR: [{ finDapurId: null }, { finDapurId: "" }] },
+      }));
 
     if (existing) {
       const updated = await prisma.sppg.update({
@@ -681,9 +709,15 @@ async function importAll() {
       }
     }
     for (const [key, info] of latestByKey) {
+      // Berkas Drive yang berganti membuang salinan gambar lama dan versinya ikut berganti;
+      // berkas yang sama mempertahankan salinannya (review ketiga, import:677).
+      await prisma.finAsset.updateMany({
+        where: { key, NOT: { driveFileId: info.id } },
+        data: { driveFileId: info.id, mimeType: info.mimeType, dataUrl: "", updatedAt: info.ts },
+      });
       await prisma.finAsset.upsert({
         where: { key },
-        update: { driveFileId: info.id, mimeType: info.mimeType },
+        update: {},
         create: { key, driveFileId: info.id, mimeType: info.mimeType, dataUrl: "", updatedAt: info.ts },
       });
     }

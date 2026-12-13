@@ -350,7 +350,17 @@ export async function getAssetBatch(keys: string[]): Promise<Record<string, stri
             data: { dataUrl },
           })
           .catch(() => ({ count: 0 }));
-        if (r.count === 1) memAssetCache.set(k, { versi, dataUrl });
+        if (r.count === 1) {
+          memAssetCache.set(k, { versi, dataUrl });
+        } else {
+          // Aset diganti atau dicabut selama unduhan: sajikan isi terkini, bukan hasil unduhan
+          // lama (review ketiga, drive.ts:346).
+          const kini = await prisma.finAsset
+            .findUnique({ where: { key: k }, select: { dataUrl: true, driveFileId: true } })
+            .catch(() => null);
+          out[k] = !kini ? null : kini.dataUrl || (kini.driveFileId === rec.driveFileId ? dataUrl : null);
+          return;
+        }
       }
       out[k] = dataUrl;
     })
@@ -403,13 +413,17 @@ export async function saveAssetToDriveAndCache(opts: {
     console.warn(`[FinAsset] Upload Drive dilewati untuk ${opts.key}:`, (err as Error).message);
   }
 
+  // Setiap simpan memberi revisi baru, juga bila unggah Drive gagal: berkas Drive lama
+  // tidak lagi dirujuk, dan dua simpan di detik yang sama tetap beda versi
+  // (review ketiga, drive.ts:403).
+  const revisi = `${nowTimestamp()}.${crypto.randomBytes(4).toString("hex")}`;
   await prisma.finAsset.upsert({
     where: { key: opts.key },
     update: {
-      driveFileId: driveFileId || undefined,
+      driveFileId,
       mimeType: mime,
       dataUrl,
-      updatedAt: nowTimestamp(),
+      updatedAt: revisi,
       updatedBy: opts.userId,
     },
     create: {
@@ -417,7 +431,7 @@ export async function saveAssetToDriveAndCache(opts: {
       driveFileId,
       mimeType: mime,
       dataUrl,
-      updatedAt: nowTimestamp(),
+      updatedAt: revisi,
       updatedBy: opts.userId,
     },
   });

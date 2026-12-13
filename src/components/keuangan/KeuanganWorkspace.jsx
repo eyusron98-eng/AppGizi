@@ -685,7 +685,7 @@ function PeriodeForm({ initial, carry, prefill, onClose, onSaved, session, toast
     const payload = Object.assign({ role: session.user.role, user_id: session.user.id, dapur: session.user.dapur,
       tanggal_mulai: f.tanggal_mulai, tanggal_akhir: f.tanggal_akhir,
       penerima: f.penerima, saldoVA: f.saldoVA, saldoPettyAwal: f.saldoPettyAwal, alasan: f.alasan },
-      isEdit ? { id: initial.id } : {});
+      isEdit ? Object.assign({ id: initial.id }, initial.updated_at !== undefined ? { dimuat: initial.updated_at } : {}) : {});
     const res = await api(action, payload);
     setSaving(false);
     if (res.ok) { toast(isEdit ? 'Periode diupdate' : 'Periode dibuat'); onSaved(); onClose(); }

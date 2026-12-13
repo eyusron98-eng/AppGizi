@@ -514,6 +514,8 @@ model FinTransaksi {
   pengajuanItemId String @default("")
   /// Sidik debit mutasi bank yang dipakai realisasi massal; satu debit hanya untuk satu transaksi.
   debitBank       String @default("")
+  /// Tanggal debit itu di mutasi bank (bisa beda dari tanggal pengajuan); dipakai batas saldo bank.
+  tanggalBank     String @default("")
 
   @@index([dapurId, periodeId])
   @@index([dapurId, tanggal])
