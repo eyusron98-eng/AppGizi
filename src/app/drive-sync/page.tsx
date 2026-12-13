@@ -18,6 +18,9 @@ import {
   X,
   Baby,
   AlertTriangle,
+  MessageCircle,
+  Check,
+  Copy,
 } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
 import { ComplianceBadge } from "@/components/StatusBadge";
@@ -34,6 +37,12 @@ import {
   type ParsedSheetIngredient,
 } from "@/lib/drive-menu-parser";
 import { compressImageFileToDataUrl } from "@/lib/image-utils";
+import {
+  buildWhatsAppShareUrl,
+  copyTextToClipboard,
+  formatWaNutritionDay,
+  type WaPortionInput,
+} from "@/lib/whatsapp-format";
 
 interface DriveFolder {
   id: string;
@@ -146,6 +155,9 @@ export default function DriveSyncPage() {
   const [confirming, setConfirming] = useState(false);
   const [errorMsg, setErrorMsg] = useState("");
   const [successInfo, setSuccessInfo] = useState<{ label: string; energi: number; protein: number; compliance: string }[] | null>(null);
+  const [waCopied, setWaCopied] = useState(false);
+  const [waLastText, setWaLastText] = useState("");
+  const [showWaPreview, setShowWaPreview] = useState(false);
 
   // Bulk auto-verify past periods state
   const [bulkScopeFolderId, setBulkScopeFolderId] = useState("ALL");
@@ -782,21 +794,85 @@ export default function DriveSyncPage() {
   const unmatchedCount = rows.filter((r) => r.included && !r.matchedFoodId).length;
   const kitchenFolders = folders.filter((f) => Boolean(f.matchedKitchen));
 
+  async function handleCopyDriveWa() {
+    if (!parsed) return;
+    const portions: WaPortionInput[] = [];
+    if (saveBesar) {
+      portions.push({
+        label: "Porsi Besar",
+        order: 1,
+        energi: calcBesar.perPortion.energi,
+        protein: calcBesar.perPortion.protein,
+        lemak: calcBesar.perPortion.lemak,
+        karbohidrat: calcBesar.perPortion.karbohidrat,
+        serat: calcBesar.perPortion.serat,
+      });
+    }
+    if (saveKecil) {
+      portions.push({
+        label: "Porsi Kecil",
+        order: 2,
+        energi: calcKecil.perPortion.energi,
+        protein: calcKecil.perPortion.protein,
+        lemak: calcKecil.perPortion.lemak,
+        karbohidrat: calcKecil.perPortion.karbohidrat,
+        serat: calcKecil.perPortion.serat,
+      });
+    }
+    if (hasBalitaSplit && saveBalita && calcBalita) {
+      portions.push({
+        label: "Porsi Balita",
+        order: 3,
+        energi: calcBalita.perPortion.energi,
+        protein: calcBalita.perPortion.protein,
+        lemak: calcBalita.perPortion.lemak,
+        karbohidrat: calcBalita.perPortion.karbohidrat,
+        serat: calcBalita.perPortion.serat,
+      });
+    }
+    const text = formatWaNutritionDay(logDate || parsed.inferredDate || "", portions);
+    if (!text) return;
+    await copyTextToClipboard(text);
+    setWaLastText(text);
+    setWaCopied(true);
+    setTimeout(() => setWaCopied(false), 3000);
+  }
+
   return (
     <AppShell
       title="Menu Google Drive & Konfirmasi AG"
       subtitle="Baca langsung spreadsheet menu harian setiap dapur di Google Drive, hitung gizi otomatis sesuai Juknis BGN (Porsi Besar & Kecil), lalu konfirmasi oleh Ahli Gizi"
       actions={
-        activeSpreadsheet && (
-          <a
-            href={activeSpreadsheet.webUrl}
-            target="_blank"
-            rel="noreferrer"
-            className="inline-flex items-center gap-1.5 rounded-xl border border-[#dfe5de] bg-white hover:bg-[#f1f4ee] px-3.5 py-2 text-xs sm:text-sm font-semibold text-[#14211b]"
-          >
-            <ExternalLink className="h-4 w-4 text-emerald-700" /> Buka di Google Sheets
-          </a>
-        )
+        <>
+          {!loadingParse && parsed && (
+            <button
+              id="btn-copy-wa-drive"
+              type="button"
+              onClick={handleCopyDriveWa}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-[#25D366]/60 bg-[#ebfdf2] hover:bg-[#d8f9e5] px-3.5 py-2 text-xs sm:text-sm font-semibold text-[#116434] transition-colors cursor-pointer"
+            >
+              {waCopied ? (
+                <>
+                  <Check className="h-4 w-4 text-[#15803d]" /> Tersalin WA
+                </>
+              ) : (
+                <>
+                  <MessageCircle className="h-4 w-4 text-[#16a34a]" /> Salin WA
+                </>
+              )}
+            </button>
+          )}
+          {activeSpreadsheet && (
+            <a
+              href={activeSpreadsheet.webUrl}
+              target="_blank"
+              rel="noreferrer"
+              className="inline-flex items-center gap-1.5 rounded-xl border border-[#dfe5de] bg-white hover:bg-[#f1f4ee] px-3.5 py-2 text-xs sm:text-sm font-semibold text-[#14211b]"
+            >
+              <ExternalLink className="h-4 w-4 text-emerald-700" /> Buka di Google Sheets
+            </a>
+          )}
+        </>
       }
     >
       {/* Bulk Auto-Verify Past Periods Card — Khusus Admin Pusat */}
@@ -1105,22 +1181,83 @@ export default function DriveSyncPage() {
         </div>
       )}
 
+      {waLastText && (
+        <div className="mb-5 rounded-2xl border border-[#25D366]/50 bg-[#f0fdf4] p-3.5 sm:p-4 space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2 text-xs sm:text-sm font-bold text-[#116434]">
+              <CheckCircle2 className="h-4 w-4 shrink-0 text-[#16a34a]" />
+              <span>Teks nilai gizi harian siap kirim WA berhasil disalin ke clipboard!</span>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setShowWaPreview((v) => !v)}
+                className="inline-flex items-center gap-1 rounded-lg border border-[#bbf7d0] bg-white hover:bg-[#ecfdf5] px-2.5 py-1.5 text-xs font-semibold text-[#116434] cursor-pointer"
+              >
+                <Copy className="h-3.5 w-3.5" /> {showWaPreview ? "Sembunyikan Teks" : "Lihat Teks"}
+              </button>
+              <a
+                href={buildWhatsAppShareUrl(waLastText)}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1.5 rounded-lg bg-[#16a34a] hover:bg-[#15803d] px-3 py-1.5 text-xs font-bold text-white transition-colors"
+              >
+                <MessageCircle className="h-3.5 w-3.5" /> Buka WhatsApp <ExternalLink className="h-3 w-3" />
+              </a>
+              <button
+                type="button"
+                onClick={() => {
+                  setWaLastText("");
+                  setShowWaPreview(false);
+                }}
+                aria-label="Tutup notifikasi salin WA"
+                className="p-1 rounded-lg text-[#166534] hover:bg-[#dcfce7] cursor-pointer"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+          </div>
+          {showWaPreview && (
+            <pre className="rounded-xl border border-[#bbf7d0] bg-white p-3 text-xs text-[#14211b] whitespace-pre-wrap font-sans leading-relaxed max-h-64 overflow-y-auto select-all">
+              {waLastText}
+            </pre>
+          )}
+        </div>
+      )}
+
       {successInfo && (
         <div className="mb-5 rounded-2xl bg-emerald-50 border border-emerald-200 p-4 space-y-2.5">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2 text-sm font-bold text-emerald-900">
               <CheckCircle2 className="h-5 w-5 shrink-0" /> Berhasil Dikonfirmasi Ahli Gizi &amp; Tersimpan ke Laporan SPPG!
             </div>
-            {nextUnconfirmedTab && (
+            <div className="flex flex-wrap items-center gap-2">
               <button
-                id="btn-next-unconfirmed-day"
                 type="button"
-                onClick={() => setSelectedTab(nextUnconfirmedTab.title)}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-[#0f5132] hover:bg-[#0b3d26] px-3.5 py-2 sm:py-1.5 text-xs font-bold text-white cursor-pointer"
+                onClick={handleCopyDriveWa}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-[#25D366]/60 bg-white hover:bg-[#ebfdf2] px-3.5 py-2 sm:py-1.5 text-xs font-bold text-[#116434] cursor-pointer"
               >
-                Lanjut ke Hari Berikutnya ({nextUnconfirmedTab.title}) →
+                {waCopied ? (
+                  <>
+                    <Check className="h-3.5 w-3.5 text-[#15803d]" /> Tersalin WA
+                  </>
+                ) : (
+                  <>
+                    <MessageCircle className="h-3.5 w-3.5 text-[#16a34a]" /> Salin WA Hari Ini
+                  </>
+                )}
               </button>
-            )}
+              {nextUnconfirmedTab && (
+                <button
+                  id="btn-next-unconfirmed-day"
+                  type="button"
+                  onClick={() => setSelectedTab(nextUnconfirmedTab.title)}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-[#0f5132] hover:bg-[#0b3d26] px-3.5 py-2 sm:py-1.5 text-xs font-bold text-white cursor-pointer"
+                >
+                  Lanjut ke Hari Berikutnya ({nextUnconfirmedTab.title}) →
+                </button>
+              )}
+            </div>
           </div>
           <div className="flex flex-wrap gap-2.5 text-xs font-num text-emerald-900">
             {successInfo.map((s, i) => (
