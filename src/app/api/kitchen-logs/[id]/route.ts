@@ -1,11 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
-import {
-  canEditOrDeleteVerifiedLogs,
-  canVerifyKitchenLogs,
-  getSessionUser,
-} from "@/lib/auth";
+import { canEditOrDeleteVerifiedLogs, canVerifyKitchenLogs, getSessionUser, diLuarSppg } from "@/lib/auth";
 import { calculateMenuNutrition, type WeightInputMode } from "@/lib/nutrition-engine";
 
 const patchItemSchema = z.object({
@@ -53,7 +49,7 @@ export async function PATCH(
   if (user.role === "AUDITOR") {
     return NextResponse.json({ error: "Auditor hanya memiliki akses baca" }, { status: 403 });
   }
-  if (user.sppgId && user.role !== "ADMIN_PUSAT" && existing.kitchen.sppgId !== user.sppgId) {
+  if (diLuarSppg(user, existing.kitchen.sppgId)) {
     return NextResponse.json({ error: "Akses ditolak untuk SPPG lain" }, { status: 403 });
   }
 
@@ -293,7 +289,7 @@ export async function DELETE(
   });
   if (!existing) return NextResponse.json({ error: "Catatan tidak ditemukan" }, { status: 404 });
 
-  if (user.sppgId && user.role !== "ADMIN_PUSAT" && existing.kitchen.sppgId !== user.sppgId) {
+  if (diLuarSppg(user, existing.kitchen.sppgId)) {
     return NextResponse.json({ error: "Akses ditolak untuk SPPG lain" }, { status: 403 });
   }
 

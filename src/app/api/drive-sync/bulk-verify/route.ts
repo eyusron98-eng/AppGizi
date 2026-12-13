@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
-import { getSessionUser } from "@/lib/auth";
+import { getSessionUser, diLuarSppg } from "@/lib/auth";
 import {
   assertValidDriveId,
   listSpreadsheetTabs,
@@ -66,7 +66,7 @@ export async function POST(request: Request) {
     if (!kitchen) {
       return NextResponse.json({ error: "Dapur tidak ditemukan" }, { status: 404 });
     }
-    if (user.role !== "ADMIN_PUSAT" && user.sppgId && kitchen.sppgId !== user.sppgId) {
+    if (diLuarSppg(user, kitchen.sppgId)) {
       return NextResponse.json({ error: "Tidak memiliki izin untuk dapur ini" }, { status: 403 });
     }
 

@@ -81,7 +81,7 @@ export async function PATCH(request: Request) {
     const body = await request.json();
     const { id, name, region, address, phone, email, headName, nutritionistName, letterheadNote } = body;
     if (!id) return NextResponse.json({ error: "ID SPPG wajib diisi" }, { status: 400 });
-    if (user.role === "KEPALA_SPPG" && user.sppgId !== id) {
+    if (user.role === "PIC_DAPUR" && user.sppgId !== id) {
       return NextResponse.json({ error: "Tidak dapat mengubah SPPG lain" }, { status: 403 });
     }
 

@@ -2,11 +2,11 @@
 
 import React, { useState } from "react";
 import { useRouter } from "next/navigation";
-import { ShieldCheck, Lock, Mail, ArrowRight, CheckCircle2 } from "lucide-react";
+import { ShieldCheck, Lock, User, ArrowRight, CheckCircle2 } from "lucide-react";
 
 export default function LoginPage() {
   const router = useRouter();
-  const [email, setEmail] = useState("");
+  const [identifier, setIdentifier] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
@@ -19,7 +19,7 @@ export default function LoginPage() {
       const res = await fetch("/api/auth/login", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email, password }),
+        body: JSON.stringify({ identifier, email: identifier, password }),
       });
       const data = await res.json();
       if (!res.ok) {
@@ -27,7 +27,7 @@ export default function LoginPage() {
         setLoading(false);
         return;
       }
-      router.push("/");
+      router.push(data.landingPath || "/");
       router.refresh();
     } catch {
       setError("Koneksi ke server gagal");
@@ -41,29 +41,29 @@ export default function LoginPage() {
       <div className="lg:col-span-6 bg-[#0f291e] text-white p-8 sm:p-12 lg:p-16 flex flex-col justify-between">
         <div>
           <div className="flex items-center gap-3">
-            <img src="/icon.svg" alt="AppGizi SPPG" className="h-11 w-11 rounded-xl" />
+            <img src="/icon.svg" alt="AppGizi & Keuangan MBG" className="h-11 w-11 rounded-xl" />
             <div>
-              <div className="text-xl font-bold tracking-tight">AppGizi SPPG</div>
+              <div className="text-xl font-bold tracking-tight">Portal SPPG MBG</div>
               <div className="text-xs text-emerald-300/90 font-medium">
-                Sistem Pencatatan, Perhitungan & Pelaporan Gizi Multi-SPPG
+                Terpadu: Modul Gizi (TKPI/AKG) &amp; Modul Keuangan MBG
               </div>
             </div>
           </div>
 
           <div className="mt-14 max-w-lg">
             <h1 className="text-3xl sm:text-4xl font-extrabold tracking-tight leading-tight text-white">
-              Akurasi gizi di setiap dapur, transparansi laporan di setiap SPPG.
+              Satu pintu untuk operasional Gizi dan Keuangan setiap dapur SPPG.
             </h1>
             <p className="mt-4 text-sm sm:text-base text-emerald-100/80 leading-relaxed">
-              Dirancang khusus untuk operasional Satuan Pelayanan Pemenuhan Gizi (SPPG) dengan standar perhitungan TKPI Kemenkes, DKBM, faktor konversi BDD &amp; serapan minyak, serta pembanding AKG Permenkes No. 28/2019.
+              Setiap akun otomatis diarahkan ke ruang kerja sesuai perannya — Ahli Gizi, Operator Dapur, Akuntan, Aslap, Asisten, PIC Dapur, Yayasan, Auditor, hingga Admin Pusat.
             </p>
 
             <ul className="mt-8 space-y-3.5 text-sm text-emerald-100/90">
               {[
-                "Kalkulator gizi transparan (Berat Kotor BDD, Matang Fk, URT, & Serapan Minyak)",
-                "Standar Juknis BGN untuk Porsi Besar (30–35% AKG) & Porsi Kecil (20–25% AKG)",
-                "Pencatatan harian dapur mobile-friendly dengan verifikasi Ahli Gizi",
-                "Export Laporan Periodik SPPG siap cetak (PDF) & multi-sheet Excel (.xlsx)",
+                "Modul Gizi: Kalkulator TKPI/DKBM, Siklus Menu, Pencatatan Dapur & Laporan AKG",
+                "Modul Keuangan MBG: Rencana Ops, Pengajuan, Persetujuan, Realisasi Massal & Buku Kas",
+                "Dokumen & Pelaporan PPK: Berita Acara, Kwitansi Harian, POP, & LPDH (.xlsx)",
+                "Cepat dengan PostgreSQL + sinkron bukti & TTD Google Drive",
               ].map((item) => (
                 <li key={item} className="flex items-start gap-2.5">
                   <CheckCircle2 className="h-4.5 w-4.5 text-emerald-400 shrink-0 mt-0.5" />
@@ -75,8 +75,8 @@ export default function LoginPage() {
         </div>
 
         <div className="mt-12 pt-6 border-t border-white/10 text-xs text-emerald-200/60 flex flex-wrap justify-between gap-2">
-          <span>Standar: TKPI Kemenkes • DKBM • Permenkes No. 28/2019</span>
-          <span>PWA Ready • Multi-SPPG RBAC</span>
+          <span>Gizi (TKPI • AKG) • Keuangan MBG (LPDH PPK)</span>
+          <span>1 Link • Multi-SPPG RBAC</span>
         </div>
       </div>
 
@@ -89,24 +89,25 @@ export default function LoginPage() {
           </div>
           <h2 className="mt-2 text-2xl font-bold text-[#14211b]">Selamat Datang Kembali</h2>
           <p className="mt-1 text-sm text-[#52635b]">
-            Gunakan akun SPPG atau dapur Anda untuk melanjutkan.
+            Masuk dengan <strong>Email</strong> (akun Gizi) atau <strong>Username</strong> (akun Keuangan MBG).
           </p>
 
           <form onSubmit={handleSubmit} className="mt-6 space-y-4">
             <div>
               <label htmlFor="login-email" className="block text-xs font-semibold text-[#14211b] mb-1.5">
-                Alamat Email
+                Email atau Username
               </label>
               <div className="relative">
-                <Mail className="h-4 w-4 text-[#52635b] absolute left-3.5 top-1/2 -translate-y-1/2" />
+                <User className="h-4 w-4 text-[#52635b] absolute left-3.5 top-1/2 -translate-y-1/2" />
                 <input
                   id="login-email"
-                  type="email"
+                  type="text"
+                  autoComplete="username"
                   required
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
+                  value={identifier}
+                  onChange={(e) => setIdentifier(e.target.value)}
                   className="w-full rounded-xl border border-[#dfe5de] bg-[#f9faf8] pl-10 pr-4 py-2.5 text-sm focus:border-emerald-700 focus:bg-white focus:outline-none"
-                  placeholder="nama@appgizi.id"
+                  placeholder="contoh: eriyus6, akuntan1, atau ag.cipaku@appgizi.id"
                 />
               </div>
             </div>
@@ -120,6 +121,7 @@ export default function LoginPage() {
                 <input
                   id="login-password"
                   type="password"
+                  autoComplete="current-password"
                   required
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}

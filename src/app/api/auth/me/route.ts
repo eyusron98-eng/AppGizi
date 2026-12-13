@@ -1,9 +1,13 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
+import { cookies } from "next/headers";
 import {
+  SESSION_COOKIE_NAME,
+  clearSessionCookie,
   getSessionUser,
   hashPassword,
+  verifySessionToken,
   setSessionCookie,
   verifyPassword,
   type SessionUser,
@@ -18,7 +22,15 @@ const updateProfileSchema = z.object({
 export async function GET() {
   const user = await getSessionUser();
   if (!user) {
+    // Akun nonaktif/terhapus: buang cookie supaya tidak diperpanjang.
+    await clearSessionCookie();
     return NextResponse.json({ user: null }, { status: 401 });
+  }
+  // Peran atau dapur berubah sejak login: terbitkan ulang cookie dengan data terkini.
+  const token = (await cookies()).get(SESSION_COOKIE_NAME)?.value;
+  const claims = token ? await verifySessionToken(token) : null;
+  if (claims && JSON.stringify(claims) !== JSON.stringify(user)) {
+    await setSessionCookie(user);
   }
   return NextResponse.json({ user });
 }
@@ -43,7 +55,7 @@ export async function PATCH(request: Request) {
     const dbUser = await prisma.user.findUnique({
       where: { id: session.userId },
       include: {
-        sppg: { select: { id: true, name: true } },
+        sppg: { select: { id: true, name: true, finDapurId: true } },
         kitchen: { select: { id: true, name: true } },
       },
     });
@@ -83,11 +95,14 @@ export async function PATCH(request: Request) {
 
     const refreshedSession: SessionUser = {
       userId: updated.id,
+      legacyUserId: updated.legacyUserId ?? null,
+      username: updated.username ?? null,
       name: updated.name,
       email: updated.email,
       role: updated.role,
       sppgId: dbUser.sppg?.id || null,
       sppgName: dbUser.sppg?.name || null,
+      finDapurId: dbUser.sppg?.finDapurId ?? null,
       kitchenId: dbUser.kitchen?.id || null,
       kitchenName: dbUser.kitchen?.name || null,
     };

@@ -37,6 +37,7 @@ interface SimpleOption {
   code: string;
   name: string;
   portionScale?: number;
+  sppgId?: string | null;
 }
 
 export default function MenuCyclesPage() {
@@ -116,7 +117,13 @@ export default function MenuCyclesPage() {
 
   async function handleCreateCycle(e: React.FormEvent) {
     e.preventDefault();
-    if (!sppgId || !targetGroupId || recipes.length === 0) return;
+    // Hanya resep umum atau milik SPPG yang dipilih; admin pusat menerima resep semua SPPG
+    // (review keenam, recipes/route.ts:38).
+    const resepSppg = recipes.filter((r) => !r.sppgId || r.sppgId === sppgId);
+    if (!sppgId || !targetGroupId || resepSppg.length === 0) {
+      if (sppgId && targetGroupId && resepSppg.length === 0) setMsg("Belum ada resep untuk SPPG ini.");
+      return;
+    }
     setSaving(true);
     setMsg("");
     try {
@@ -125,7 +132,7 @@ export default function MenuCyclesPage() {
       const items = Array.from({ length: cycleDays }, (_, i) => ({
         dayNumber: i + 1,
         targetGroupId,
-        recipeId: recipes[i % recipes.length].id,
+        recipeId: resepSppg[i % resepSppg.length].id,
         portionMultiplier: scale,
       }));
 
