@@ -1,6 +1,7 @@
 export interface WaPortionInput {
   label: string;
   order?: number;
+  menuTitle?: string | null;
   energi: number;
   protein: number;
   lemak: number;
@@ -8,9 +9,19 @@ export interface WaPortionInput {
   serat: number;
 }
 
+export interface WaDayMeta {
+  kitchenName?: string | null;
+  menuTitle?: string | null;
+  menuDescription?: string | null;
+  specialNotes?: string | null;
+}
+
 export interface WaLogSource {
   logDate: string;
   menuTitle?: string | null;
+  menuDescription?: string | null;
+  specialNotes?: string | null;
+  kitchen?: { name: string } | null;
   targetGroup: { name: string };
   snapEnergi: number;
   snapProtein: number;
@@ -45,6 +56,14 @@ export function formatIdFullDate(isoDate: string): string {
   } catch {
     return isoDate.slice(0, 10);
   }
+}
+
+/**
+ * Membersihkan prefix varian porsi seperti "[Porsi Besar] ", "[Porsi Kecil - Balita] " dari judul menu.
+ */
+export function cleanMenuTitle(title?: string | null): string {
+  if (!title) return "";
+  return title.replace(/^\[[^\]]+\]\s*/g, "").trim();
 }
 
 /**
@@ -89,68 +108,137 @@ export function resolvePortionLabel(
 }
 
 /**
- * Format pesan WhatsApp untuk 1 hari (Porsi Besar, Porsi Kecil, opsional Porsi Balita).
- *
- * Contoh output:
- * Jumat, 11 Desember 2026
- *
- * Porsi Besar
- * • Energi : 412,9 kkal
- * • Protein : 16,0 g
- * • Lemak : 16,8 g
- * • KH : 49,9 g
- * • Serat : 2,3 g
+ * Format pesan WhatsApp untuk 1 hari: diawali Menu Tanggal, nama/deskripsi menu,
+ * lalu rincian Nilai Gizi per Porsi (Porsi Besar, Porsi Kecil, opsional Porsi Balita) & catatan khusus.
  */
 export function formatWaNutritionDay(
   dateIso: string,
-  portions: WaPortionInput[]
+  portions: WaPortionInput[],
+  meta?: WaDayMeta
 ): string {
   if (portions.length === 0) return "";
 
   const sorted = [...portions].sort((a, b) => (a.order ?? 99) - (b.order ?? 99));
   const dateHeader = formatIdFullDate(dateIso);
 
-  const blocks = sorted.map((p) =>
-    [
-      p.label,
+  const mainMenuTitle =
+    cleanMenuTitle(meta?.menuTitle) ||
+    cleanMenuTitle(sorted.find((p) => cleanMenuTitle(p.menuTitle))?.menuTitle);
+  const cleanKitchen = meta?.kitchenName?.trim() || "";
+  const cleanDesc = meta?.menuDescription?.trim() || "";
+  const cleanNotes = meta?.specialNotes?.trim() || "";
+
+  const headerLines: string[] = [`🍽️ *Menu Tanggal ${dateHeader}*`];
+  if (cleanKitchen) {
+    headerLines.push(`*Dapur :* ${cleanKitchen}`);
+  }
+  if (mainMenuTitle) {
+    headerLines.push(`*Menu :* ${mainMenuTitle}`);
+  }
+  if (cleanDesc && cleanDesc.toLowerCase() !== mainMenuTitle.toLowerCase()) {
+    headerLines.push(`_${cleanDesc}_`);
+  }
+
+  const blocks = sorted.map((p) => {
+    const portionMenu = cleanMenuTitle(p.menuTitle);
+    const lines = [`*${p.label}*`];
+    if (
+      portionMenu &&
+      mainMenuTitle &&
+      portionMenu.toLowerCase() !== mainMenuTitle.toLowerCase()
+    ) {
+      lines.push(`_Menu : ${portionMenu}_`);
+    }
+    lines.push(
       `• Energi : ${formatIdDecimal(p.energi)} kkal`,
       `• Protein : ${formatIdDecimal(p.protein)} g`,
       `• Lemak : ${formatIdDecimal(p.lemak)} g`,
       `• KH : ${formatIdDecimal(p.karbohidrat)} g`,
-      `• Serat : ${formatIdDecimal(p.serat)} g`,
-    ].join("\n")
-  );
+      `• Serat : ${formatIdDecimal(p.serat)} g`
+    );
+    return lines.join("\n");
+  });
 
-  return `${dateHeader}\n\n${blocks.join("\n\n")}`;
+  const sections: string[] = [
+    headerLines.join("\n"),
+    `📊 *Nilai Gizi per Porsi :*\n\n${blocks.join("\n\n")}`,
+  ];
+
+  if (cleanNotes) {
+    sections.push(`📝 *Catatan :* ${cleanNotes}`);
+  }
+
+  return sections.join("\n\n");
 }
 
 /**
- * Mengelompokkan daftar log gizi berdasarkan tanggal lalu memformatnya menjadi pesan WA siap kirim.
- * Jika hanya ada 1 tanggal, hasilnya ringkas langsung tanpa pemisah tambahan.
+ * Mengelompokkan daftar log gizi berdasarkan tanggal (dan dapur) lalu memformatnya
+ * menjadi pesan WA siap kirim dengan header Menu Tanggal, nama menu, dan Nilai Gizi per porsi.
  */
 export function formatWaNutritionFromLogs(logs: WaLogSource[]): string {
   if (!logs || logs.length === 0) return "";
 
-  const byDate = new Map<string, WaPortionInput[]>();
+  interface DayBucket {
+    dateKey: string;
+    kitchenName: string;
+    menuTitle: string;
+    menuDescription: string;
+    specialNotesSet: Set<string>;
+    portions: WaPortionInput[];
+  }
+
+  const buckets = new Map<string, DayBucket>();
   for (const log of logs) {
     const dateKey = log.logDate.slice(0, 10);
+    const kitchenName = log.kitchen?.name?.trim() || "";
+    const bucketKey = `${dateKey}__${kitchenName}`;
     const resolved = resolvePortionLabel(log.targetGroup.name, log.menuTitle);
-    const existing = byDate.get(dateKey) || [];
-    existing.push({
+    const cleanedTitle = cleanMenuTitle(log.menuTitle);
+
+    let bucket = buckets.get(bucketKey);
+    if (!bucket) {
+      bucket = {
+        dateKey,
+        kitchenName,
+        menuTitle: cleanedTitle,
+        menuDescription: log.menuDescription?.trim() || "",
+        specialNotesSet: new Set<string>(),
+        portions: [],
+      };
+      buckets.set(bucketKey, bucket);
+    } else {
+      if (!bucket.menuTitle && cleanedTitle) bucket.menuTitle = cleanedTitle;
+      if (!bucket.menuDescription && log.menuDescription?.trim()) {
+        bucket.menuDescription = log.menuDescription.trim();
+      }
+    }
+
+    if (log.specialNotes?.trim()) {
+      bucket.specialNotesSet.add(log.specialNotes.trim());
+    }
+
+    bucket.portions.push({
       label: resolved.label,
       order: resolved.order,
+      menuTitle: cleanedTitle,
       energi: log.snapEnergi,
       protein: log.snapProtein,
       lemak: log.snapLemak,
       karbohidrat: log.snapKarbo,
       serat: log.snapSerat,
     });
-    byDate.set(dateKey, existing);
   }
 
   const dayTexts: string[] = [];
-  for (const [dateKey, portions] of byDate.entries()) {
-    dayTexts.push(formatWaNutritionDay(dateKey, portions));
+  for (const bucket of buckets.values()) {
+    dayTexts.push(
+      formatWaNutritionDay(bucket.dateKey, bucket.portions, {
+        kitchenName: bucket.kitchenName,
+        menuTitle: bucket.menuTitle,
+        menuDescription: bucket.menuDescription,
+        specialNotes: Array.from(bucket.specialNotesSet).join(" | "),
+      })
+    );
   }
 
   return dayTexts.join("\n\n──────────\n\n");
