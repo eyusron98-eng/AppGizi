@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
-import { canManageFoodAndRecipes, getSessionUser, scopeSppgFilter } from "@/lib/auth";
+import { canManageFoodAndRecipes, getSessionUser, scopeSppgFilter, diLuarSppg } from "@/lib/auth";
 import { calculateMenuNutrition } from "@/lib/nutrition-engine";
 
 const createCycleSchema = z.object({
@@ -100,7 +100,7 @@ export async function POST(request: Request) {
     }
 
     const d = parsed.data;
-    if (user.sppgId && user.role !== "ADMIN_PUSAT" && d.sppgId !== user.sppgId) {
+    if (diLuarSppg(user, d.sppgId)) {
       return NextResponse.json({ error: "Tidak dapat membuat siklus menu untuk SPPG lain" }, { status: 403 });
     }
 

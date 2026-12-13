@@ -151,20 +151,20 @@ export async function updateTransaksi(me: FinActor, p: FinParams): Promise<FinRe
 
   const linkId = tx.pengajuanItemId || "";
   if (linkId && !linkId.startsWith("DARURAT")) {
-    let riil = tx.riil;
-    let unriil = tx.unriil;
+    // Hanya kolom yang dikirim yang ditulis; sisanya tetap dari baris terkunci, supaya
+    // pembacaan awal yang usang tidak menimpa perubahan lain (review kelima, transaksi.ts:180).
+    const ubahRealisasi: Prisma.FinTransaksiUpdateInput = {};
     if (tx.jenis === "Operasional" && p.riil !== undefined && Number(p.riil) > 0) {
       if (isFeeLink(linkId)) {
         if (Number(p.riil) > BIAYA_ADMIN_MAX) {
           return { ok: false, error: `Biaya admin maksimal ${rupiah(BIAYA_ADMIN_MAX)}` };
         }
-        riil = Number(p.riil);
-        unriil = Number(p.riil);
+        ubahRealisasi.riil = Number(p.riil);
+        ubahRealisasi.unriil = Number(p.riil);
       } else if (butuhRencanaRealisasi(tx.jenis, tx.kategori)) {
-        riil = Number(p.riil);
+        ubahRealisasi.riil = Number(p.riil);
       }
     }
-    let kategori = tx.kategori;
     if (p.kategori !== undefined && p.kategori !== "" && String(p.kategori) !== tx.kategori) {
       if (tx.kategori !== "Barang Habis Pakai" || !SUB_BHP.includes(String(p.kategori))) {
         return {
@@ -172,83 +172,69 @@ export async function updateTransaksi(me: FinActor, p: FinParams): Promise<FinRe
           error: `Kategori realisasi terkunci (hanya Barang Habis Pakai yang bisa dipecah ke ${SUB_BHP.join(" / ")})`,
         };
       }
-      kategori = String(p.kategori);
+      ubahRealisasi.kategori = String(p.kategori);
     }
+    if (p.tanggal !== undefined) ubahRealisasi.tanggal = String(p.tanggal).substring(0, 10);
+    if (gantiNoBukti) ubahRealisasi.noBukti = noBuktiFinal; // review kedua, transaksi.ts:170
+    if (p.bukti_url !== undefined && p.bukti_url !== "") ubahRealisasi.buktiUrl = String(p.bukti_url);
 
     const gagalRealisasi = await tulisBukuKas(async (db) => {
       // Periode bisa ditutup atau baris dihapus sejak pembacaan awal (review ketiga, transaksi.ts:175).
-      const { periode: perKini } = await kunciBarisBukuKas(db, tx);
-      if (
-        p.tanggal !== undefined &&
-        (String(p.tanggal).substring(0, 10) < perKini.tanggalMulai ||
-          String(p.tanggal).substring(0, 10) > perKini.tanggalAkhir)
-      ) {
-        throw new BukuKasBerubah("Rentang periode baru saja berubah. Muat ulang, lalu ulangi.");
+      const { tx: kini, periode: perKini } = await kunciBarisBukuKas(db, tx);
+      // Aturan di atas dihitung dari jenis, kategori, dan tautan pembacaan awal.
+      if (kini.jenis !== tx.jenis || kini.kategori !== tx.kategori || kini.pengajuanItemId !== tx.pengajuanItemId) {
+        throw new BukuKasBerubah("Transaksi ini baru saja diubah. Muat ulang, lalu ulangi.");
       }
+      cekTanggalDalamPeriode(String(ubahRealisasi.tanggal ?? kini.tanggal), perKini);
       if (gantiNoBukti) {
         await pastikanNoBuktiBebas(db, [{ id, noBukti: noBuktiFinal }]);
       }
-      await db.finTransaksi.update({
-        where: { id },
-        data: {
-          tanggal:
-            p.tanggal !== undefined
-              ? String(p.tanggal).substring(0, 10)
-              : tx.tanggal,
-          ...(gantiNoBukti ? { noBukti: noBuktiFinal } : {}), // review kedua, transaksi.ts:170
-          riil,
-          unriil,
-          kategori,
-          ...(p.bukti_url !== undefined && p.bukti_url !== ""
-            ? { buktiUrl: String(p.bukti_url) }
-            : {}),
-        },
-      });
+      if (Object.keys(ubahRealisasi).length) {
+        await db.finTransaksi.update({ where: { id }, data: ubahRealisasi });
+      }
     });
     if (gagalRealisasi) return gagalRealisasi;
     await logFinActivity(me.id, "updateTransaksi(realisasi)", id);
     return { ok: true };
   }
 
+  const ubah: Prisma.FinTransaksiUpdateInput = {};
+  if (p.tanggal !== undefined) ubah.tanggal = String(p.tanggal).substring(0, 10);
+  if (gantiNoBukti) ubah.noBukti = noBuktiFinal; // review kedua, transaksi.ts:170
+  if (p.jenis !== undefined) ubah.jenis = String(p.jenis);
+  if (p.kategori !== undefined) ubah.kategori = String(p.kategori);
+  if (p.uraian !== undefined) ubah.uraian = String(p.uraian);
+  if (p.sumber !== undefined) ubah.sumber = String(p.sumber);
+  if (p.riil !== undefined) ubah.riil = Number(p.riil) || 0;
+  if (p.unriil !== undefined) ubah.unriil = Number(p.unriil) || Number(p.riil) || 0;
+  if (p.bukti_url !== undefined && p.bukti_url !== "") ubah.buktiUrl = String(p.bukti_url);
+
   const gagalUbah = await tulisBukuKas(async (db) => {
     // Periode bisa ditutup atau baris dihapus sejak pembacaan awal (review ketiga, transaksi.ts:175).
-    const { periode: perKini } = await kunciBarisBukuKas(db, tx);
-    if (
-      p.tanggal !== undefined &&
-      (String(p.tanggal).substring(0, 10) < perKini.tanggalMulai ||
-        String(p.tanggal).substring(0, 10) > perKini.tanggalAkhir)
-    ) {
-      throw new BukuKasBerubah("Rentang periode baru saja berubah. Muat ulang, lalu ulangi.");
+    // Kolom yang tidak dikirim tidak ditulis ulang dari pembacaan awal, dan tanggal akhir
+    // (kiriman atau baris terkunci) diperiksa terhadap periode (review kelima, transaksi.ts:180).
+    const { tx: kini, periode: perKini } = await kunciBarisBukuKas(db, tx);
+    if (kini.pengajuanItemId !== tx.pengajuanItemId) {
+      throw new BukuKasBerubah("Transaksi ini baru saja diubah. Muat ulang, lalu ulangi.");
     }
+    cekTanggalDalamPeriode(String(ubah.tanggal ?? kini.tanggal), perKini);
     if (gantiNoBukti) {
       await pastikanNoBuktiBebas(db, [{ id, noBukti: noBuktiFinal }]);
     }
-    await db.finTransaksi.update({
-      where: { id },
-      data: {
-        tanggal:
-          p.tanggal !== undefined
-            ? String(p.tanggal).substring(0, 10)
-            : tx.tanggal,
-        ...(gantiNoBukti ? { noBukti: noBuktiFinal } : {}), // review kedua, transaksi.ts:170
-        jenis: p.jenis !== undefined ? String(p.jenis) : tx.jenis,
-        kategori: p.kategori !== undefined ? String(p.kategori) : tx.kategori,
-        uraian: p.uraian !== undefined ? String(p.uraian) : tx.uraian,
-        sumber: p.sumber !== undefined ? String(p.sumber) : tx.sumber,
-        riil: p.riil !== undefined ? Number(p.riil) || 0 : tx.riil,
-        unriil:
-          p.unriil !== undefined
-            ? Number(p.unriil) || Number(p.riil) || 0
-            : tx.unriil,
-        ...(p.bukti_url !== undefined && p.bukti_url !== ""
-          ? { buktiUrl: String(p.bukti_url) }
-          : {}),
-      },
-    });
+    if (Object.keys(ubah).length) {
+      await db.finTransaksi.update({ where: { id }, data: ubah });
+    }
   });
   if (gagalUbah) return gagalUbah;
   await logFinActivity(me.id, "updateTransaksi", id);
   return { ok: true };
+}
+
+function cekTanggalDalamPeriode(tanggal: string, per: { tanggalMulai: string; tanggalAkhir: string }): void {
+  const t = tanggal.substring(0, 10);
+  if (t < per.tanggalMulai || t > per.tanggalAkhir) {
+    throw new BukuKasBerubah("Tanggal transaksi di luar rentang periode yang berlaku. Muat ulang, lalu ulangi.");
+  }
 }
 
 export async function deleteTransaksi(me: FinActor, p: FinParams): Promise<FinResult> {

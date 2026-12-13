@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { canAccessKeuangan, getSessionUser } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { resolveFinActor } from "@/lib/keuangan/context";
-import { bolehBukaBerkas } from "@/lib/keuangan/berkas-akses";
+import { bolehBukaBerkas, rangkumRujukanBerkas } from "@/lib/keuangan/berkas-akses";
 import { downloadDriveFile, driveFileIdDari } from "@/lib/keuangan/drive";
 
 /**
@@ -24,30 +24,33 @@ export async function GET(request: Request, ctx: { params: Promise<{ id: string 
   const me = resolveFinActor(session, {});
   if (!me) return NextResponse.json({ ok: false, error: "Akses ditolak" }, { status: 403 });
 
-  // Cari catatan yang merujuk berkas ini untuk mengetahui dapurnya. Pencarian "contains"
-  // hanya penyaring awal; kecocokan ditentukan oleh ID Drive yang persis sama (review ketiga).
-  const persis = <T extends { url: string }>(rows: T[]) => rows.find((r) => driveFileIdDari(r.url) === id);
+  // Cari SEMUA catatan yang merujuk berkas ini untuk mengetahui dapurnya. Pencarian
+  // "contains" hanya penyaring awal; kecocokan ditentukan oleh ID Drive yang persis sama.
+  // Semua kecocokan persis dikumpulkan (bukan hanya yang pertama), dan bila hasil sebuah
+  // tabel mencapai batas, daftar rujukan dianggap tidak lengkap sehingga berkas lama tanpa
+  // catatan asal tidak dibuka untuk akun satu dapur (review kelima, route.ts:29).
+  const BATAS = 200;
   const [txRows, vaRows, notaRows, kwRows, asal, insentifRows] = await Promise.all([
     prisma.finTransaksi
-      .findMany({ where: { buktiUrl: { contains: id } }, select: { dapurId: true, buktiUrl: true }, take: 20 })
+      .findMany({ where: { buktiUrl: { contains: id } }, select: { dapurId: true, buktiUrl: true }, take: BATAS })
       .then((r) => r.map((x) => ({ dapurId: x.dapurId, url: x.buktiUrl }))),
     prisma.finVATopup
-      .findMany({ where: { buktiUrl: { contains: id } }, select: { dapurId: true, buktiUrl: true }, take: 20 })
+      .findMany({ where: { buktiUrl: { contains: id } }, select: { dapurId: true, buktiUrl: true }, take: BATAS })
       .then((r) => r.map((x) => ({ dapurId: x.dapurId, url: x.buktiUrl }))),
     prisma.finPengajuanItem
-      .findMany({ where: { notaUrl: { contains: id } }, select: { dapurId: true, notaUrl: true }, take: 20 })
+      .findMany({ where: { notaUrl: { contains: id } }, select: { dapurId: true, notaUrl: true }, take: BATAS })
       .then((r) => r.map((x) => ({ dapurId: x.dapurId, url: x.notaUrl }))),
     prisma.finKwitansiFile.findMany({
       where: { OR: [{ fileId: id }, { url: { contains: id } }] },
       select: { dapurId: true, fileId: true, url: true },
-      take: 20,
+      take: BATAS,
     }),
     // Asal berkas yang dicatat server saat unggah. Catatan log aktivitas tidak lagi dipakai
     // sebagai bukti unggah, karena impor Sheet ikut menyalin log (review keempat).
     prisma.finBerkas.findUnique({ where: { fileId: id } }),
     // Kuitansi insentif bertanda tangan yang diunggah PIC (review ketiga, lpdh.ts:688).
     prisma.finInsentifBayar
-      .findMany({ where: { dataJson: { contains: id } }, select: { dapurId: true, dataJson: true }, take: 20 })
+      .findMany({ where: { dataJson: { contains: id } }, select: { dapurId: true, dataJson: true }, take: BATAS })
       .then((r) =>
         r.map((x) => {
           let d: Record<string, unknown> = {};
@@ -58,19 +61,22 @@ export async function GET(request: Request, ctx: { params: Promise<{ id: string 
         }),
       ),
   ]);
-  const tx = persis(txRows);
-  const va = persis(vaRows);
-  const nota = persis(notaRows);
-  const insentif = persis(insentifRows);
-  const kw = kwRows.find((r) => r.fileId === id || driveFileIdDari(r.url) === id);
+  const { dapurRujukan, dapurArsipKwitansi, lengkap } = rangkumRujukanBerkas({
+    id,
+    batas: BATAS,
+    idDari: driveFileIdDari,
+    sumber: [txRows, vaRows, notaRows, insentifRows],
+    arsip: kwRows,
+  });
 
   const boleh = bolehBukaBerkas({
     peran: me.role,
     userId: me.id,
     dapur: me.dapur,
     asal: asal ? { userId: asal.userId, dapurId: asal.dapurId } : null,
-    dapurArsipKwitansi: kw ? kw.dapurId : null,
-    dapurRujukan: [tx, va, nota, insentif].filter(Boolean).map((r) => r!.dapurId),
+    dapurArsipKwitansi,
+    dapurRujukan,
+    rujukanLengkap: lengkap,
   });
   if (!boleh) return NextResponse.json({ ok: false, error: "Berkas tidak ditemukan" }, { status: 404 });
 

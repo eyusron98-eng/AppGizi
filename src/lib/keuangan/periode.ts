@@ -419,7 +419,19 @@ export async function updatePeriode(me: FinActor, p: FinParams): Promise<FinResu
   if (saldoDiminta !== null && (!Number.isFinite(saldoDiminta) || saldoDiminta < 0)) {
     return { ok: false, error: "Saldo awal VA tidak valid" };
   }
-  const dimuat = p.dimuat !== undefined ? String(p.dimuat) : null;
+  // Penyunting wajib mengirim versi dan isi periode yang ia buka (review kelima,
+  // KeuanganWorkspace.jsx:688), supaya simpanan usang tidak menimpa perubahan orang lain.
+  if (p.dimuat === undefined || p.awal === undefined) {
+    return { ok: false, error: "Formulir periode usang. Muat ulang halaman, lalu ulangi." };
+  }
+  const dimuat = String(p.dimuat);
+  let awal: Record<string, unknown> | null = null;
+  try {
+    awal = JSON.parse(String(p.awal));
+  } catch {
+    awal = null;
+  }
+  if (!awal || typeof awal !== "object") return { ok: false, error: "Formulir periode usang. Muat ulang halaman, lalu ulangi." };
 
   // Semua pemeriksaan memakai baris yang dibaca di bawah kunci dapur, supaya top-up,
   // transaksi, atau suntingan lain yang masuk bersamaan tidak lolos (review ketiga,
@@ -430,12 +442,28 @@ export async function updatePeriode(me: FinActor, p: FinParams): Promise<FinResu
     await kunciRuangNomor(db, ruangDapur(cur.dapurId));
     const kini = await db.finPeriode.findUnique({ where: { id } });
     if (!kini || kini.status.toUpperCase() !== "AKTIF") return "Periode sudah ditutup";
-    if (dimuat !== null && dimuat !== kini.updatedAt) {
+    const isiKini = {
+      tanggal_mulai: kini.tanggalMulai,
+      tanggal_akhir: kini.tanggalAkhir,
+      penerima: Number(kini.penerima) || 0,
+      saldoVA: Number(kini.saldoVaAwal) || 0,
+      saldoPettyAwal: Number(kini.saldoPettyAwal) || 0,
+    };
+    const isiBeda = (Object.keys(isiKini) as (keyof typeof isiKini)[]).some(
+      (k) => String(awal![k] ?? "") !== String(isiKini[k]),
+    );
+    if (dimuat !== (kini.updatedAt || "") || isiBeda) {
       return "Periode ini baru saja diubah orang lain. Tutup formulir, muat ulang, lalu ulangi.";
     }
 
     const tMulai = p.tanggal_mulai ? String(p.tanggal_mulai).substring(0, 10) : kini.tanggalMulai;
     const tAkhir = p.tanggal_akhir ? String(p.tanggal_akhir).substring(0, 10) : kini.tanggalAkhir;
+    // Kedua batas hasil akhir harus tanggal kalender yang sah, termasuk batas yang tidak
+    // dikirim (misalnya 2026-02-30 dari impor Sheet), supaya rentang tidak sah tidak
+    // tersimpan ulang; batas pengganti yang sah tetap bisa memperbaikinya (review kelima, periode.ts:437).
+    if (!tanggalKalender(tMulai) || !tanggalKalender(tAkhir)) {
+      return "Tanggal periode tersimpan tidak valid. Isi ulang tanggal mulai dan tanggal akhir.";
+    }
     if (tMulai >= tAkhir) return "Tanggal mulai harus sebelum tanggal akhir";
     if (tMulai !== kini.tanggalMulai || tAkhir !== kini.tanggalAkhir) {
       // Rentang baru tidak boleh menimpa periode lain dapur ini (temuan 24)...
@@ -775,6 +803,7 @@ export async function addDapur(me: FinActor, p: FinParams): Promise<FinResult> {
         UNION SELECT DISTINCT "dapurId" FROM "FinRencanaOps"
         UNION SELECT DISTINCT "dapurId" FROM "FinKwitansiHarian"
         UNION SELECT DISTINCT "dapurId" FROM "FinKwitansiFile"
+        UNION SELECT DISTINCT "dapurId" FROM "FinBerkas"
         UNION SELECT DISTINCT "dapurId" FROM "FinPerubahanTx"`,
       db.finAuditLog.findMany({ where: { action: "addDapur" }, select: { reference: true } }),
     ]);

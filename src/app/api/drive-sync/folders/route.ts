@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
-import { getSessionUser } from "@/lib/auth";
+import { getSessionUser, TANPA_SPPG } from "@/lib/auth";
 import {
   assertValidDriveId,
   DEFAULT_DRIVE_ROOT_FOLDER_ID,
@@ -19,13 +19,13 @@ export async function GET(request: Request) {
     );
 
     const kitchenWhere =
-      user.role === "ADMIN_PUSAT"
+      user.role === "ADMIN_PUSAT" || (user.role === "AUDITOR" && !user.sppgId)
         ? undefined
         : user.kitchenId
         ? { id: user.kitchenId }
         : user.sppgId
         ? { sppgId: user.sppgId }
-        : undefined;
+        : { sppgId: TANPA_SPPG };
 
     const [entries, kitchens] = await Promise.all([
       listDriveEntries(rootId, 50),

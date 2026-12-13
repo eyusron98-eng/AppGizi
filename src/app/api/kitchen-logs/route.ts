@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
-import { canCreateKitchenLogs, getSessionUser, scopeSppgFilter } from "@/lib/auth";
+import { canCreateKitchenLogs, getSessionUser, scopeSppgFilter, diLuarSppg } from "@/lib/auth";
 import { calculateMenuNutrition } from "@/lib/nutrition-engine";
 import type { LogStatus } from "@prisma/client";
 
@@ -106,7 +106,7 @@ export async function POST(request: Request) {
     if (user.role === "OPERATOR_DAPUR" && user.kitchenId && user.kitchenId !== kitchen.id) {
       return NextResponse.json({ error: "Anda hanya dapat mencatat untuk dapur Anda sendiri" }, { status: 403 });
     }
-    if (user.sppgId && user.role !== "ADMIN_PUSAT" && kitchen.sppgId !== user.sppgId) {
+    if (diLuarSppg(user, kitchen.sppgId)) {
       return NextResponse.json({ error: "Dapur bukan bagian dari SPPG Anda" }, { status: 403 });
     }
 

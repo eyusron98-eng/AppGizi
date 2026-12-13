@@ -111,6 +111,8 @@ const API_NO_PERSIST = {
   getBeritaAcara: 1, getPenerima: 1, getDataPenerima: 1, getBankVA: 1, getKwitansiCetak: 1,
   // Upah per orang, nominal kwitansi dan rencana anggaran: memori saja (review ketiga).
   getRencanaOps: 1, getDataLPDH: 1, getRelawanTetap: 1, getRelawanBayar: 1, getKwitansiHarian: 1,
+  // Rincian pengajuan memuat bank dan nomor rekening penerima (review kelima).
+  getPengajuan: 1,
 };
 function apiCacheKeyAction(k) { return String(k).split('|')[3] || ''; }
 try { localStorage.removeItem('mbg_api_cache_v2'); } catch (e) {}
@@ -158,7 +160,12 @@ function flushApiCacheStorage() {
 function scheduleApiCacheSave() {
   if (!_apiSaveTimer) _apiSaveTimer = setTimeout(flushApiCacheStorage, 300);
 }
+// Generasi cache naik setiap kali cache dibersihkan (sesudah aksi ubah). Bacaan yang dimulai
+// sebelum itu tidak lagi dipakai bersama, disimpan, atau dipasang ke cache (review kelima).
+let _apiGen = 0;
 function clearApiCache() {
+  _apiGen++;
+  Object.keys(_apiInflight).forEach(function(k) { delete _apiInflight[k]; });
   Object.keys(_apiCache).forEach(function(k) { delete _apiCache[k]; });
   try { localStorage.removeItem(API_STORAGE_KEY); } catch (e) {}
 }
@@ -208,9 +215,10 @@ async function api(action, params) {
       // Sajikan instan dari localStorage, sekaligus segarkan di latar belakang
       hit.fromDisk = false;
       if (!_apiInflight[key]) {
+        const genBg = _apiGen;
         const bg = fetchApiRaw(action, params).then(function(out) {
-          delete _apiInflight[key];
-          if (out && out.ok) { _apiCache[key] = { t: Date.now(), v: out }; scheduleApiCacheSave(); }
+          if (_apiInflight[key] === bg) delete _apiInflight[key];
+          if (genBg === _apiGen && out && out.ok) { _apiCache[key] = { t: Date.now(), v: out }; scheduleApiCacheSave(); }
           return out;
         });
         _apiInflight[key] = bg;
@@ -221,11 +229,16 @@ async function api(action, params) {
   } else {
     clearApiCache();
   }
+  const gen = _apiGen;
   const req = fetchApiRaw(action, params);
   if (ttl) {
     _apiInflight[key] = req;
     const out = await req;
-    delete _apiInflight[key];
+    if (_apiInflight[key] === req) delete _apiInflight[key];
+    if (gen !== _apiGen) {
+      // Ada aksi ubah selama bacaan ini berjalan: hasilnya mungkin usang, jadi baca ulang.
+      return api(action, params);
+    }
     if (out && out.ok) { _apiCache[key] = { t: Date.now(), v: out }; scheduleApiCacheSave(); }
     return out;
   }
@@ -685,7 +698,11 @@ function PeriodeForm({ initial, carry, prefill, onClose, onSaved, session, toast
     const payload = Object.assign({ role: session.user.role, user_id: session.user.id, dapur: session.user.dapur,
       tanggal_mulai: f.tanggal_mulai, tanggal_akhir: f.tanggal_akhir,
       penerima: f.penerima, saldoVA: f.saldoVA, saldoPettyAwal: f.saldoPettyAwal, alasan: f.alasan },
-      isEdit ? Object.assign({ id: initial.id }, initial.updated_at !== undefined ? { dimuat: initial.updated_at } : {}) : {});
+      isEdit ? { id: initial.id, dimuat: initial.updated_at || '',
+        // Isi yang dibuka ikut dikirim: stempel waktu hanya sampai detik, jadi dua simpanan
+        // dalam detik yang sama dibedakan dari isinya (review kelima).
+        awal: JSON.stringify({ tanggal_mulai: initial.tanggal_mulai, tanggal_akhir: initial.tanggal_akhir,
+          penerima: Number(initial.penerima) || 0, saldoVA: Number(initial.saldoVA) || 0, saldoPettyAwal: Number(initial.saldoPettyAwal) || 0 }) } : {});
     const res = await api(action, payload);
     setSaving(false);
     if (res.ok) { toast(isEdit ? 'Periode diupdate' : 'Periode dibuat'); onSaved(); onClose(); }
@@ -889,7 +906,9 @@ function SetupPeriode({ session, toast }) {
   function openEdit(pre) {
     setEditPeriode({ id: periode.id, periode_no: periode.periode_no,
       tanggal_mulai: periode.tanggal_mulai, tanggal_akhir: periode.tanggal_akhir,
-      penerima: periode.penerima, saldoVA: periode.saldoVA, saldoPettyAwal: periode.saldoPettyAwal });
+      penerima: periode.penerima, saldoVA: periode.saldoVA, saldoPettyAwal: periode.saldoPettyAwal,
+      // Versi yang dibuka penyunting, supaya server menolak simpanan usang (review kelima).
+      updated_at: periode.updated_at || '' });
     setPrefill(pre || null);
     setOpenForm(true);
   }
@@ -1362,7 +1381,9 @@ function EditTransaksiModal({ trx, kategoriMap, periode, session, toast, onClose
     setSubmitting(true);
     let bukti_url = '';
     if (form.bukti) {
-      const b64 = await fileToBase64(form.bukti);
+      let b64;
+      try { b64 = await fileToBase64(form.bukti); }
+      catch (e) { toast('Gagal membaca file bukti. Pilih ulang filenya.', 'error'); setSubmitting(false); return; }
       const up = await apiUpload('uploadBukti', { fileData: b64, fileName: buktiFileName(form.bukti, form.tanggal, form.no_bukti), mimeType: form.bukti.type });
       if (up.ok) bukti_url = up.data.url;
       else { toast('Gagal upload bukti: ' + up.error, 'error'); setSubmitting(false); return; }
@@ -3923,6 +3944,7 @@ function RelawanForm({ tx, dapur, toast, onClose, onSaved }) {
   const tetap = !tx;
   const [rows, setRows] = useState(null);
   const [sumber, setSumber] = useState('');
+  const [versiDaftar, setVersiDaftar] = useState('');   // versi daftar yang dibuka; server menolak simpanan usang
   const [saving, setSaving] = useState(false);
   const [tempel, setTempel] = useState(null);   // null = tertutup; string = isi kotak tempel
   const [modeUbah, setModeUbah] = useState(false);   // false = centang hadir; true = ubah nama/tugas/upah
@@ -3932,6 +3954,7 @@ function RelawanForm({ tx, dapur, toast, onClose, onSaved }) {
       if (tetap && (!r.data.rows || !r.data.rows.length)) setModeUbah(true);
       setRows((r.data.rows || []).map(function(x) { return { id: x.id || '', nama: x.nama, tugas: x.tugas, hari: String(x.hari || 1), upah: String(x.upah), metode: x.metode || 'Transfer', hadir: x.hadir !== false }; }));
       setSumber(r.data.sumber);
+      setVersiDaftar(r.data.versi || '');
     });
   }, []);
   if (!rows) return <Modal title="Daftar relawan" onClose={onClose}>{I.spinner}</Modal>;
@@ -3947,7 +3970,7 @@ function RelawanForm({ tx, dapur, toast, onClose, onSaved }) {
   async function simpan() {
     setSaving(true);
     const kirim = rows.map(function(x) { return Object.assign(tetap && x.id ? { id: x.id } : {}, { nama: x.nama, tugas: x.tugas, hari: Number(x.hari), upah: Number(x.upah), metode: x.metode, hadir: !!x.hadir }); });
-    const r = tetap ? await apiPost('saveRelawanTetap', { dapur: dapur || '', rows: kirim }) : await apiPost('saveRelawanBayar', { transaksi_id: tx.id, rows: kirim });
+    const r = tetap ? await apiPost('saveRelawanTetap', { dapur: dapur || '', rows: kirim, versi: versiDaftar }) : await apiPost('saveRelawanBayar', { transaksi_id: tx.id, rows: kirim });
     setSaving(false);
     if (r.ok) { toast(tetap ? 'Daftar relawan tetap disimpan — dipakai untuk pembayaran honor berikutnya' : 'Daftar relawan disimpan'); onSaved && onSaved(r.data); onClose(); } else toast(r.error, 'error');
   }
@@ -8452,7 +8475,10 @@ function EditRealisasiModal({ trx, periode, session, toast, onClose, onSaved, re
     setSaving(true);
     let bukti_url = '';
     if (bukti) {
-      const up = await apiUpload('uploadBukti', { fileData: await fileToBase64(bukti), fileName: buktiFileName(bukti, f.tanggal, f.no_bukti), mimeType: bukti.type });
+      let b64;
+      try { b64 = await fileToBase64(bukti); }
+      catch (e) { setSaving(false); toast('Gagal membaca file bukti. Pilih ulang filenya.', 'error'); return; }
+      const up = await apiUpload('uploadBukti', { fileData: b64, fileName: buktiFileName(bukti, f.tanggal, f.no_bukti), mimeType: bukti.type });
       if (!up.ok) { setSaving(false); toast('Gagal upload bukti: ' + up.error, 'error'); return; }
       bukti_url = up.data.url;
     }

@@ -285,9 +285,24 @@ export function canEditOrDeleteVerifiedLogs(role: UserRole): boolean {
   return role === "ADMIN_PUSAT" || role === "AHLI_GIZI";
 }
 
+// Nilai yang tidak cocok dengan SPPG mana pun. Akun Gizi berlingkup SPPG yang belum punya
+// SPPG (misalnya PIC dari sheet keuangan dengan dapur tak dikenal) tidak boleh jatuh ke
+// kueri tanpa filter (review kelima CodeRabbit, arsitektur).
+export const TANPA_SPPG = "__tanpa_sppg__";
+
+function lingkupSemuaSppg(user: SessionUser): boolean {
+  return user.role === "ADMIN_PUSAT" || (user.role === "AUDITOR" && !user.sppgId);
+}
+
 export function scopeSppgFilter(user: SessionUser, requestedSppgId?: string | null): string | undefined {
-  if (user.role === "ADMIN_PUSAT" || (user.role === "AUDITOR" && !user.sppgId)) {
+  if (lingkupSemuaSppg(user)) {
     return requestedSppgId || undefined;
   }
-  return user.sppgId || undefined;
+  return user.sppgId || TANPA_SPPG;
+}
+
+/** True bila user tidak boleh menyentuh data SPPG ini. Akun berlingkup tanpa SPPG selalu ditolak. */
+export function diLuarSppg(user: SessionUser, targetSppgId: string | null | undefined): boolean {
+  if (lingkupSemuaSppg(user)) return false;
+  return !user.sppgId || targetSppgId !== user.sppgId;
 }

@@ -213,6 +213,11 @@ async function importAll() {
     const dapurId = str(r[5]);
     const isActive = str(r[6]).toUpperCase() !== "TIDAK";
     const sppgId = dapurId ? dapurToSppgId.get(dapurId) ?? null : null;
+    if (role === "PIC_DAPUR" && !sppgId) {
+      // Tetap diimpor untuk Keuangan, tetapi Modul Gizi menolak akses sampai SPPG-nya
+      // dihubungkan (review kelima, arsitektur).
+      console.warn(`  ! PIC ${username} tidak punya SPPG yang cocok (dapur "${dapurId}"); akses Gizi ditolak.`);
+    }
     const email = `${legacyUserId.toLowerCase().replace(/[^a-z0-9_-]/g, "")}@keuangan.mbg.local`;
     rencanaUser.push({
       tolak: false,
@@ -742,10 +747,21 @@ async function importAll() {
     for (const [key, info] of latestByKey) {
       // Berkas Drive yang berganti membuang salinan gambar lama dan versinya ikut berganti;
       // berkas yang sama mempertahankan salinannya (review ketiga, import:677).
-      await prisma.finAsset.updateMany({
-        where: { key, NOT: { driveFileId: info.id } },
-        data: { driveFileId: info.id, mimeType: info.mimeType, dataUrl: "", updatedAt: info.ts },
+      // Tanda tangan yang tersimpan di database tetapi gagal diunggah ke Drive (driveFileId
+      // kosong) atau lebih baru dari berkas Drive terpilih tidak ditimpa berkas Drive lama
+      // (review kelima, import:747).
+      const ada = await prisma.finAsset.findUnique({
+        where: { key },
+        select: { driveFileId: true, dataUrl: true, updatedAt: true },
       });
+      const waktuAda = String(ada?.updatedAt || "").replace(/\D/g, "").substring(0, 14);
+      const dbLebihBaru = Boolean(ada && ada.dataUrl && waktuAda.length === 14 && waktuAda >= info.ts);
+      if (ada && ada.driveFileId !== info.id && !dbLebihBaru) {
+        await prisma.finAsset.updateMany({
+          where: { key, driveFileId: ada.driveFileId, updatedAt: ada.updatedAt },
+          data: { driveFileId: info.id, mimeType: info.mimeType, dataUrl: "", updatedAt: info.ts },
+        });
+      }
       await prisma.finAsset.upsert({
         where: { key },
         update: {},

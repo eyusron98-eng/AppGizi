@@ -1,3 +1,4 @@
+import crypto from "crypto";
 import { prisma } from "@/lib/prisma";
 import type { FinActor, FinParams, FinResult } from "./context";
 import { findActiveDapurUser, kunciRuangNomor, listDapurRows, logFinActivity, ruangDapur } from "./context";
@@ -26,7 +27,7 @@ import {
   parseFee,
   rupiah,
 } from "./constants";
-import { deleteAssetFromCache, driveFileIdDari, getExistingAssetKeys } from "./drive";
+import { driveFileIdDari, getExistingAssetKeys, lupakanAsetMemori } from "./drive";
 import { mapPengajuanItem, mapPeriode, mapTx, type PeriodeDto, type TxDto } from "./periode";
 
 export function lpdhDapur(me: FinActor, dapur?: unknown): string | null {
@@ -473,6 +474,21 @@ export async function saveRelawanBayar(me: FinActor, p: FinParams): Promise<FinR
   return { ok: true };
 }
 
+/**
+ * Versi daftar relawan tetap dapur: berubah setiap kali ada relawan ditambah, dihapus, atau
+ * diubah. Simpanan dari daftar usang ditolak, supaya relawan yang baru ditambahkan orang
+ * lain tidak ikut terhapus (review kelima, lpdh.ts:589).
+ */
+function versiRelawan(
+  rows: { id: string; nama: string; jabatan: string; nominal: number; metode: string; aktif: boolean }[],
+): string {
+  const isi = rows
+    .map((x) => [x.id, x.nama, x.jabatan, x.nominal, x.metode, x.aktif ? 1 : 0].join("\u0001"))
+    .sort()
+    .join("\u0002");
+  return crypto.createHash("sha1").update(isi).digest("hex").substring(0, 16);
+}
+
 export async function getRelawanTetap(me: FinActor, p: FinParams): Promise<FinResult> {
   const dapurId = lpdhDapur(me, p.dapur);
   if (!dapurId) return { ok: false, error: "Pilih dapur" };
@@ -495,6 +511,7 @@ export async function getRelawanTetap(me: FinActor, p: FinParams): Promise<FinRe
           hadir: x.aktif,
         }))),
         sumber: "tetap",
+        versi: versiRelawan(dp),
       },
     };
   }
@@ -504,7 +521,11 @@ export async function getRelawanTetap(me: FinActor, p: FinParams): Promise<FinRe
   if (legacy) {
     return {
       ok: true,
-      data: { rows: samarkanUpah(me, bacaJson<RelawanRow[]>(legacy.dataJson) || []), sumber: "tetap" },
+      data: {
+        rows: samarkanUpah(me, bacaJson<RelawanRow[]>(legacy.dataJson) || []),
+        sumber: "tetap",
+        versi: versiRelawan([]),
+      },
     };
   }
   const last = await prisma.finRelawanBayar.findFirst({
@@ -516,6 +537,7 @@ export async function getRelawanTetap(me: FinActor, p: FinParams): Promise<FinRe
     data: {
       rows: samarkanUpah(me, (bacaJson<RelawanRow[]>(last?.dataJson) || []).map((r) => ({ ...r, hadir: true }))),
       sumber: last ? "dari pembayaran terakhir" : "baru",
+      versi: versiRelawan([]),
     },
   };
 }
@@ -546,6 +568,9 @@ export async function saveRelawanTetap(me: FinActor, p: FinParams): Promise<FinR
     rows.push(r);
   }
 
+  const versiDibuka = typeof p.versi === "string" ? p.versi : "";
+  if (!versiDibuka) return { ok: false, error: "Daftar relawan usang. Tutup formulir, muat ulang, lalu ulangi." };
+
   // Semua ID dicocokkan dan diperiksa dulu, lalu daftar ditulis dalam satu transaksi.
   // Simpan yang ditolak tidak mengubah apa pun (review ketiga, lpdh.ts:549).
   const now = nowTimestamp();
@@ -553,6 +578,9 @@ export async function saveRelawanTetap(me: FinActor, p: FinParams): Promise<FinR
   const gagal = await prisma.$transaction(async (db) => {
     await kunciRuangNomor(db, `fin:relawan:${dapurId}`);
     const lama = await db.finDataPenerima.findMany({ where: { dapurId, jenis: "RELAWAN" } });
+    if (versiRelawan(lama) !== versiDibuka) {
+      return "Daftar relawan baru saja diubah orang lain. Tutup formulir, muat ulang, lalu ulangi.";
+    }
     const dipakai = new Set<string>();
     const rencana: { r: RelawanRow; id: string; ada: boolean }[] = [];
     for (const r of rows) {
@@ -594,7 +622,9 @@ export async function saveRelawanTetap(me: FinActor, p: FinParams): Promise<FinR
     return "";
   });
   if (gagal) return { ok: false, error: gagal };
-  for (const id of dihapus) await deleteAssetFromCache(`TTD_P_${id}`);
+  // Baris aset sudah dihapus di dalam transaksi; sesudah commit cukup buang salinan memori
+  // (review kelima, lpdh.ts:597).
+  for (const id of dihapus) lupakanAsetMemori(`TTD_P_${id}`);
 
   await logFinActivity(me.id, "saveRelawanTetap", `${dapurId} (${rows.length} orang)`);
   return {
@@ -691,8 +721,20 @@ export async function saveTtdInsentif(me: FinActor, p: FinParams): Promise<FinRe
   const fileId = driveFileIdDari(url);
   if (!fileId) return { ok: false, error: "Link kuitansi bertanda tangan bukan berkas Google Drive" };
 
-  await prisma.$transaction(async (db) => {
+  const hasil = await prisma.$transaction(async (db) => {
     await kunciRuangNomor(db, `fin:insentif:${tx.id}`);
+    // Kuitansi harus diunggah lewat aplikasi oleh akun ini, lalu diikat ke dapur transaksi.
+    // Link tempelan tidak bisa memindahkan pemilik berkas (review kelima, lpdh.ts:691).
+    const berkas = await db.finBerkas.findUnique({ where: { fileId } });
+    if (!berkas || berkas.userId !== me.id) {
+      return "Unggah kuitansi bertanda tangan lewat tombol unggah di aplikasi.";
+    }
+    if (berkas.dapurId && berkas.dapurId !== tx.dapurId) {
+      return "Kuitansi ini diunggah untuk dapur lain.";
+    }
+    if (!berkas.dapurId) {
+      await db.finBerkas.update({ where: { fileId }, data: { dapurId: tx.dapurId } });
+    }
     const ada = await db.finInsentifBayar.findUnique({ where: { transaksiId: tx.id } });
     const d = {
       ...(bacaJson<Record<string, unknown>>(ada?.dataJson) || {}),
@@ -711,7 +753,9 @@ export async function saveTtdInsentif(me: FinActor, p: FinParams): Promise<FinRe
         updatedBy: me.id,
       },
     });
+    return null;
   });
+  if (hasil) return { ok: false, error: hasil };
   await logFinActivity(me.id, "saveTtdInsentif", tx.id);
   return { ok: true };
 }

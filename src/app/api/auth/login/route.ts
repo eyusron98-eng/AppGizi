@@ -55,8 +55,11 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: GAGAL }, { status: 401 });
     }
 
-    const teksBiasa = !isHashedPassword(user.passwordHash);
-    const valid = await verifyPassword(parsed.data.password, user.passwordHash, { izinkanTeksBiasa: true });
+    // Peralihan teks biasa hanya untuk akun yang dipindahkan dari aplikasi keuangan lama
+    // (punya legacyUserId). Akun Gizi asli tetap menolak nilai yang belum di-hash, seperti
+    // di main (review kelima, arsitektur).
+    const teksBiasa = !isHashedPassword(user.passwordHash) && !!user.legacyUserId;
+    const valid = await verifyPassword(parsed.data.password, user.passwordHash, { izinkanTeksBiasa: teksBiasa });
     if (!valid) {
       await recordFailure(rawId, ip);
       return NextResponse.json({ error: GAGAL }, { status: 401 });

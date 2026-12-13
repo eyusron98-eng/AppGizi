@@ -143,7 +143,9 @@ async function denganKlaim(fn: () => Promise<void>): Promise<FinResult | null> {
 
 /** Kuitansi otomatis yang terlanjur dibuat dihapus lagi bila pencatatannya gagal. */
 async function bersihkanKuitansi(ids: string[]): Promise<void> {
-  await Promise.all(ids.map((id) => hapusBerkasDriveBuatanSendiri(id)));
+  const hasil = await Promise.all(ids.map((id) => hapusBerkasDriveBuatanSendiri(id)));
+  const tertinggal = ids.filter((_, i) => !hasil[i]);
+  if (tertinggal.length) console.error("[bersihkanKuitansi] kuitansi tertinggal di Drive:", tertinggal.join(","));
 }
 
 function deriveHeaderStatus(items: { status: string }[]): string {
@@ -1642,6 +1644,7 @@ export async function addBiayaAdmin(me: FinActor, p: FinParams): Promise<FinResu
       dataAdm.tanggal = induk.tanggal;
       dataAdm.noBukti = `${induk.noBukti}-ADM`;
       dataAdm.buktiUrl = induk.buktiUrl;
+      dataAdm.tanggalBank = induk.tanggalBank; // review kelima, pengajuan.ts:2090
       await pastikanNoBuktiBebas(db, [
         { id: dataAdm.id!, noBukti: String(dataAdm.noBukti) },
       ]);
@@ -2328,6 +2331,8 @@ export async function realisasiMassal(me: FinActor, p: FinParams): Promise<FinRe
         createdBy: me.id,
         periodeId: x.it.periode_id,
         pengajuanItemId: BIAYA_ADMIN_PREFIX + x.it.id,
+        // Biaya admin ikut tanggal debit transfernya, tanpa menyalin kunci debit (review kelima, pengajuan.ts:2090).
+        tanggalBank: x.mutasi?.tgl || "",
       });
     }
   }
@@ -2344,9 +2349,25 @@ export async function realisasiMassal(me: FinActor, p: FinParams): Promise<FinRe
         ...new Set([
           ...siap.map((x) => x.dapur),
           ...periodeSaldo.map((id) => periodeMap[id]?.dapur).filter(Boolean),
+          // Dapur transaksi yang akan ditautkan ulang ikut dikunci (review kelima, pengajuan.ts:2345).
+          ...perbaiki.map((x) => x.it.dapur),
         ]),
       ].sort();
       for (const d of dapurTersentuh) await kunciRuangNomor(db, ruangDapur(d));
+      // Transaksi tujuan tautan ulang harus masih ada dan masih menunjuk baris yang sama.
+      if (perbaiki.length) {
+        const target = await db.finTransaksi.findMany({
+          where: { id: { in: perbaiki.map((x) => x.txId) } },
+          select: { id: true, pengajuanItemId: true, dapurId: true },
+        });
+        const byId = new Map(target.map((t) => [t.id, t]));
+        for (const x of perbaiki) {
+          const t = byId.get(x.txId);
+          if (!t || t.pengajuanItemId !== x.it.id || t.dapurId !== x.it.dapur) {
+            throw new KonflikData("Transaksi yang akan ditautkan ulang baru saja berubah atau dihapus. Jalankan simulasi lagi.");
+          }
+        }
+      }
       const idPeriode = [...new Set(siap.map((x) => x.it.periode_id))];
       if (idPeriode.length && !sertakanTutup) {
         const aktif = await db.finPeriode.count({

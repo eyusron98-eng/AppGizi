@@ -37,6 +37,7 @@ import {
   saveAssetToDriveAndCache,
   uploadToGoogleDrive,
 } from "./drive";
+import { PERAN_SEMUA_DAPUR } from "./berkas-akses";
 import { bisaCatatLapangan, bisaIsiLPDH, lpdhDapur } from "./lpdh";
 import { mapPengajuanItem, mapPeriode, mapTx, readAllPeriodeDb, type TxDto } from "./periode";
 
@@ -57,11 +58,23 @@ export async function uploadBukti(me: FinActor, p: FinParams): Promise<FinResult
   });
   // Catat asal berkas: hak buka berkas ditentukan dari catatan ini, bukan dari URL
   // yang kemudian ditempel di transaksi (review keempat, berkas/[id]/route.ts:35).
-  await prisma.finBerkas.upsert({
-    where: { fileId: uploaded.id },
-    update: {},
-    create: { fileId: uploaded.id, dapurId: me.dapur || "", userId: me.id, createdAt: nowTimestamp() },
-  });
+  // Peran lintas dapur (admin, yayasan, asisten) tidak mengunggah untuk dapurnya sendiri:
+  // dapur pemilik dikosongkan dan diisi saat berkas diikat ke catatan dapur tujuan
+  // (review kelima, lpdh.ts:691).
+  const dapurUnggah = PERAN_SEMUA_DAPUR.has(me.role) ? "" : me.dapur || "";
+  try {
+    await prisma.finBerkas.upsert({
+      where: { fileId: uploaded.id },
+      update: {},
+      create: { fileId: uploaded.id, dapurId: dapurUnggah, userId: me.id, createdAt: nowTimestamp() },
+    });
+  } catch (e) {
+    // Catatan asal gagal disimpan: hapus berkas yang baru diunggah supaya tidak tertinggal
+    // tanpa pemilik, dan catat ID-nya bila penghapusan juga gagal (review kelima, dokumen.ts:60).
+    const terhapus = await hapusBerkasDriveBuatanSendiri(uploaded.id);
+    if (!terhapus) console.error("[uploadBukti] berkas Drive tertinggal tanpa catatan asal:", uploaded.id);
+    throw e;
+  }
   await logFinActivity(me.id, "uploadBukti", `${fileName} (${uploaded.id})`);
   return { ok: true, data: { url: uploaded.url, id: uploaded.id } };
 }
@@ -398,7 +411,8 @@ function sigKwitansi(k: KwContext, jenis: string): string {
   if (jenis === "INSENTIF") {
     isi = k.ins
       .map((t) =>
-        [t.id, nilaiLPDH(t), t.no_bukti, t.uraian, t.tanggal, k.insDetail[t.id] || ""].join("~"),
+        // Kategori ikut tercetak, jadi ikut versi untuk setiap transaksi (review kelima, dokumen.ts:401).
+        [t.id, nilaiLPDH(t), t.no_bukti, t.uraian, t.tanggal, t.kategori, k.insDetail[t.id] || ""].join("~"),
       )
       .concat(pejabat);
   } else {
@@ -526,6 +540,12 @@ export async function getKwitansiPerlu(me: FinActor, p: FinParams): Promise<FinR
   return { ok: true, data: { perlu: bisaIsiLPDH(me) ? kwitansiPerluList(k) : [] } };
 }
 
+/** Hapus PDF kwitansi yang ditolak; catat ID-nya di log server bila Drive menolak menghapus. */
+async function buangUnggahanKwitansi(fileId: string): Promise<void> {
+  const terhapus = await hapusBerkasDriveBuatanSendiri(fileId);
+  if (!terhapus) console.error("[simpanKwitansiFile] PDF tertinggal di Drive tanpa arsip:", fileId);
+}
+
 export async function simpanKwitansiFile(me: FinActor, p: FinParams): Promise<FinResult> {
   if (!bisaIsiLPDH(me)) return { ok: false, error: "Hanya PIC, akuntan, atau admin" };
   const dapurId = lpdhDapur(me, p.dapur);
@@ -546,7 +566,13 @@ export async function simpanKwitansiFile(me: FinActor, p: FinParams): Promise<Fi
     await konteksKwDb(dapurId, tanggal, jenis === "INSENTIF" ? undefined : []),
     jenis,
   );
-  if (!versiKlien || versiKlien !== sigAwal) {
+  if (!versiKlien) {
+    return {
+      ok: false,
+      error: "PDF tidak diarsipkan karena ada tanda tangan atau logo yang gagal dimuat dari Drive. Coba buat ulang PDF sebentar lagi.",
+    };
+  }
+  if (versiKlien !== sigAwal) {
     return { ok: false, error: "Data kwitansi berubah sejak PDF dibuat. Muat ulang lalu buat ulang PDF." };
   }
 
@@ -575,15 +601,28 @@ export async function simpanKwitansiFile(me: FinActor, p: FinParams): Promise<Fi
     });
     return true;
   }).catch(async (e) => {
-    await hapusBerkasDriveBuatanSendiri(uploaded.id);
+    await buangUnggahanKwitansi(uploaded.id);
     throw e;
   });
   if (!diterima) {
-    await hapusBerkasDriveBuatanSendiri(uploaded.id);
+    await buangUnggahanKwitansi(uploaded.id);
     return { ok: false, error: "Data kwitansi berubah saat PDF diunggah. Muat ulang lalu buat ulang PDF." };
   }
   await logFinActivity(me.id, "simpanKwitansiFile", `${dapurId} ${tanggal} ${jenis}`);
   return { ok: true, data: { url: uploaded.url } };
+}
+
+/**
+ * Tanda tangan atau logo yang tercatat (punya baris aset) tetapi gambarnya gagal dibaca dari
+ * Drive. PDF tanpa gambar itu tidak boleh diarsipkan dengan versi PDF bertanda tangan
+ * (review kelima, dokumen.ts:606).
+ */
+function asetGagalDimuat(
+  keys: string[],
+  gambar: Record<string, string | null>,
+  assetVer: Map<string, string>,
+): boolean {
+  return keys.some((key) => assetVer.has(key) && !gambar[key]);
 }
 
 export async function getKwitansiCetak(me: FinActor, p: FinParams): Promise<FinResult> {
@@ -680,7 +719,12 @@ export async function getKwitansiCetak(me: FinActor, p: FinParams): Promise<FinR
 
   const dapurRow = dapurs.find((d) => d.id === dapurId);
   // Versi tiap jenis dikirim balik saat PDF disimpan; arsip hanya diterima bila masih sama.
-  const versi = Object.fromEntries(JENIS_KW_FILE.filter(mau).map((j) => [j, sigKwitansi(k, j)]));
+  // Bila ada tanda tangan atau logo tercatat yang gagal dibaca, versi dikosongkan: PDF tetap
+  // bisa dicetak, tetapi tidak diarsipkan sebagai PDF terkini (review kelima, dokumen.ts:606).
+  const gagalAset = asetGagalDimuat([...ttdKeys, LOGO_KEY], { ...ttdMap, [LOGO_KEY]: logo }, k.assetVer);
+  const versi = Object.fromEntries(
+    JENIS_KW_FILE.filter(mau).map((j) => [j, gagalAset ? "" : sigKwitansi(k, j)]),
+  );
   return {
     ok: true,
     data: {
@@ -937,6 +981,7 @@ export async function terbitkanKwitansi(me: FinActor, p: FinParams): Promise<Fin
   // nomor bulan dapur ini, jadi satu penerima tidak bisa mendapat dua kwitansi sehari dan
   // nominal yang baru diubah akuntan tidak ditimpa simpanan aslap (review ketiga,
   // dokumen.ts:842 dan 907).
+  let kTerbit: KwContext | null = null;
   await prisma.$transaction(async (db) => {
     await kunciRuangNomor(db, ruangNomorKw(dapurId, tanggal));
     const [hariIni, seqRlAwal, seqBastiAwal] = await Promise.all([
@@ -1047,6 +1092,9 @@ export async function terbitkanKwitansi(me: FinActor, p: FinParams): Promise<Fin
     if (jenisKosong.length) {
       await db.finKwitansiFile.deleteMany({ where: { dapurId, tanggal, jenis: { in: jenisKosong } } });
     }
+    // Versi dibentuk dari isi yang baru ditulis, masih di bawah kunci, supaya baris kwitansi
+    // di respons dan versinya berasal dari keadaan yang sama (review kelima, dokumen.ts:1085).
+    if (!simpanSaja) kTerbit = await konteksKwDb(dapurId, tanggal, [], db);
   });
 
   await logFinActivity(
@@ -1072,16 +1120,20 @@ export async function terbitkanKwitansi(me: FinActor, p: FinParams): Promise<Fin
 
   // Versi dibaca sebelum gambar diambil, supaya respons tidak memasangkan gambar lama
   // dengan versi baru (review ketiga, dokumen.ts:1014).
-  const kTerbit = await konteksKwDb(dapurId, tanggal, []);
-  const versi = Object.fromEntries(
-    JENIS_KW_FILE.filter((j) => j !== "INSENTIF").map((j) => [j, sigKwitansi(kTerbit, j)]),
-  );
+  const kt = kTerbit as KwContext | null;
+  if (!kt) throw new Error("Konteks kwitansi tidak terbentuk");
   const ttdKeys = hasil
     .map((h) => `TTD_P_${h.penerima_id}`)
     .concat(hasil.filter((h) => h.paraf_by).map((h) => `TTD_${h.paraf_by}`))
     .concat([`TTD_KEPALA_${dapurId}`, akn ? `TTD_${akn.id}` : "", aslapId ? `TTD_${aslapId}` : ""])
     .filter(Boolean);
   const [ttdMap, logo] = await Promise.all([getAssetBatch(ttdKeys), getAssetDataUrl(LOGO_KEY)]);
+  // Tanda tangan tercatat yang gagal dibaca: PDF boleh dicetak, tetapi tidak diarsipkan
+  // sebagai PDF terkini (review kelima, dokumen.ts:606).
+  const gagalAset = asetGagalDimuat([...ttdKeys, LOGO_KEY], { ...ttdMap, [LOGO_KEY]: logo }, kt.assetVer);
+  const versi = Object.fromEntries(
+    JENIS_KW_FILE.filter((j) => j !== "INSENTIF").map((j) => [j, gagalAset ? "" : sigKwitansi(kt, j)]),
+  );
   const rows = hasil.map(({ paraf_by, ...h }) => ({
     ...h,
     ttd: h.pengganti

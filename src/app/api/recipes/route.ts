@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
-import { canManageFoodAndRecipes, getSessionUser } from "@/lib/auth";
+import { canManageFoodAndRecipes, getSessionUser, scopeSppgFilter } from "@/lib/auth";
 import { calculateMenuNutrition } from "@/lib/nutrition-engine";
 
 const createRecipeSchema = z.object({
@@ -35,11 +35,12 @@ const createRecipeSchema = z.object({
 export async function GET() {
   const user = await getSessionUser();
   if (!user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  const lingkupSppg = scopeSppgFilter(user);
 
   const recipes = await prisma.recipe.findMany({
     where: {
       isActive: true,
-      ...(user.sppgId ? { OR: [{ sppgId: null }, { sppgId: user.sppgId }] } : {}),
+      ...(lingkupSppg ? { OR: [{ sppgId: null }, { sppgId: lingkupSppg }] } : {}),
     },
     include: {
       sppg: { select: { id: true, name: true } },
@@ -81,6 +82,10 @@ export async function POST(request: Request) {
   if (!user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   if (!canManageFoodAndRecipes(user.role)) {
     return NextResponse.json({ error: "Akses ditolak" }, { status: 403 });
+  }
+  if (user.role !== "ADMIN_PUSAT" && !user.sppgId) {
+    // Tanpa SPPG, resep akan tersimpan sebagai resep umum yang terlihat semua dapur.
+    return NextResponse.json({ error: "Akun Anda belum terhubung ke SPPG" }, { status: 403 });
   }
 
   try {

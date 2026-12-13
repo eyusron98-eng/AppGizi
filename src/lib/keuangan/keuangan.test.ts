@@ -4,10 +4,14 @@ import crypto from "node:crypto";
 import {
   canAccessGizi,
   canAccessKeuangan,
+  diLuarSppg,
   getDefaultLandingPath,
+  scopeSppgFilter,
+  TANPA_SPPG,
   toFinRole,
   verifyLegacyFinPassword,
 } from "../auth";
+import type { SessionUser } from "../auth";
 import {
   bagiRupiah,
   butuhRencanaRealisasi,
@@ -17,7 +21,7 @@ import {
   nomorRelawan,
   terbilang,
 } from "./constants";
-import { bolehBukaBerkas } from "./berkas-akses";
+import { bolehBukaBerkas, rangkumRujukanBerkas } from "./berkas-akses";
 
 test("RBAC 1-link: pemisahan akses Modul Gizi vs Keuangan & PIC_DAPUR menggantikan KEPALA_SPPG", () => {
   // Gizi-only
@@ -102,4 +106,73 @@ test("berkas: URL tempelan tidak membuka berkas dapur lain", () => {
   assert.equal(bolehBukaBerkas({ ...dasar, peran: "aslap", asal: { userId: "U-B", dapurId: "D001" }, dapurRujukan: ["D001"] }), false);
   assert.equal(bolehBukaBerkas({ ...dasar, peran: "admin", dapur: null, asal: null, dapurRujukan: ["D002"] }), true);
   assert.equal(bolehBukaBerkas({ ...dasar, peran: "admin", dapur: null, asal: null, dapurRujukan: [] }), false);
+});
+
+test("berkas: berkas lama dengan rujukan dua dapur dalam satu tabel ditolak", () => {
+  const idDari = (u: string) => (u.match(/id=([A-Za-z0-9_-]+)/) || [])[1] || "";
+  const ID = "FILEabcdefghij";
+  // Dua transaksi dari dapur berbeda merujuk berkas yang sama, tanpa catatan asal.
+  const r = rangkumRujukanBerkas({
+    id: ID,
+    batas: 200,
+    idDari,
+    sumber: [
+      [
+        { dapurId: "D001", url: `https://drive.google.com/open?id=${ID}` },
+        { dapurId: "D002", url: `https://drive.google.com/open?id=${ID}` },
+        { dapurId: "D003", url: `https://drive.google.com/open?id=${ID}xyz` },
+      ],
+    ],
+    arsip: [],
+  });
+  assert.deepEqual(r.dapurRujukan, ["D001", "D002"]);
+  const dasar = { peran: "akuntan", userId: "U-A", dapur: "D001", asal: null };
+  assert.equal(bolehBukaBerkas({ ...dasar, ...r, rujukanLengkap: r.lengkap }), false);
+  // Hasil pencarian yang terpotong batas tidak membuktikan satu dapur.
+  const terpotong = rangkumRujukanBerkas({
+    id: ID,
+    batas: 2,
+    idDari,
+    sumber: [
+      [
+        { dapurId: "D001", url: `https://drive.google.com/open?id=${ID}` },
+        { dapurId: "D001", url: `https://drive.google.com/open?id=${ID}` },
+      ],
+    ],
+    arsip: [],
+  });
+  assert.equal(terpotong.lengkap, false);
+  assert.equal(bolehBukaBerkas({ ...dasar, ...terpotong, rujukanLengkap: terpotong.lengkap }), false);
+  // Arsip kwitansi di dua dapur tidak dianggap pemilik tunggal.
+  const arsipGanda = rangkumRujukanBerkas({
+    id: ID,
+    batas: 200,
+    idDari,
+    sumber: [],
+    arsip: [
+      { dapurId: "D001", fileId: ID, url: "" },
+      { dapurId: "D002", fileId: ID, url: "" },
+    ],
+  });
+  assert.equal(arsipGanda.dapurArsipKwitansi, null);
+  assert.equal(bolehBukaBerkas({ ...dasar, ...arsipGanda, rujukanLengkap: arsipGanda.lengkap }), false);
+});
+
+test("Lingkup SPPG: akun Gizi berlingkup tanpa SPPG tidak jatuh ke kueri tanpa filter", () => {
+  const dasar: SessionUser = { userId: "u", legacyUserId: null, username: null, name: "x", email: "x@x", role: "PIC_DAPUR", sppgId: null, sppgName: null, finDapurId: null, kitchenId: null, kitchenName: null };
+  assert.equal(scopeSppgFilter(dasar), TANPA_SPPG);
+  assert.equal(scopeSppgFilter(dasar, "S-LAIN"), TANPA_SPPG);
+  assert.equal(diLuarSppg(dasar, "S1"), true);
+  assert.equal(diLuarSppg(dasar, null), true);
+  const pic = { ...dasar, sppgId: "S1" };
+  assert.equal(scopeSppgFilter(pic, "S-LAIN"), "S1");
+  assert.equal(diLuarSppg(pic, "S1"), false);
+  assert.equal(diLuarSppg(pic, "S2"), true);
+  const admin = { ...dasar, role: "ADMIN_PUSAT" as const };
+  assert.equal(scopeSppgFilter(admin), undefined);
+  assert.equal(scopeSppgFilter(admin, "S2"), "S2");
+  assert.equal(diLuarSppg(admin, "S2"), false);
+  const auditorPusat = { ...dasar, role: "AUDITOR" as const };
+  assert.equal(scopeSppgFilter(auditorPusat), undefined);
+  assert.equal(diLuarSppg({ ...auditorPusat, sppgId: "S1" }, "S2"), true);
 });

@@ -78,22 +78,25 @@ export function berkasKeuanganPublik(): boolean {
  */
 export async function hapusBerkasDriveBuatanSendiri(
   fileId: string,
-): Promise<void> {
-  if (!/^[a-zA-Z0-9_-]{10,}$/.test(fileId)) return;
+): Promise<boolean> {
+  // Mengembalikan true bila berkas terhapus (atau memang sudah tidak ada), supaya pemanggil
+  // bisa mencatat berkas yang tertinggal di Drive (review kelima, dokumen.ts:578).
+  if (!/^[a-zA-Z0-9_-]{10,}$/.test(fileId)) return false;
   try {
     const saToken = await getDriveRwAccessToken();
     if (saToken) {
-      await fetch(
+      const res = await fetch(
         `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}?supportsAllDrives=true`,
         { method: "DELETE", headers: { Authorization: `Bearer ${saToken}` } },
       );
-      return;
+      return res.ok || res.status === 404;
     }
     await execFileAsync("gdrive", ["mutate", "delete", fileId], {
       maxBuffer: 1024 * 1024,
     });
+    return true;
   } catch {
-    // diabaikan
+    return false;
   }
 }
 
@@ -356,8 +359,26 @@ export async function getAssetBatch(keys: string[]): Promise<Record<string, stri
           // Aset diganti atau dicabut selama unduhan: sajikan isi terkini, bukan hasil unduhan
           // lama (review ketiga, drive.ts:346).
           const kini = await prisma.finAsset
-            .findUnique({ where: { key: k }, select: { dataUrl: true, driveFileId: true } })
+            .findUnique({
+              where: { key: k },
+              select: { dataUrl: true, driveFileId: true, updatedAt: true, mimeType: true },
+            })
             .catch(() => null);
+          if (kini && !kini.dataUrl && kini.driveFileId && kini.driveFileId !== rec.driveFileId) {
+            // Berkas pengganti belum punya salinan: ambil sekali lagi dengan revisinya sendiri
+            // (review kelima, drive.ts:361). Aset yang dicabut tetap null.
+            const ulang = await downloadDriveFileAsDataUrl(kini.driveFileId, kini.mimeType || "image/png");
+            if (ulang) {
+              await prisma.finAsset
+                .updateMany({
+                  where: { key: k, updatedAt: kini.updatedAt, driveFileId: kini.driveFileId, dataUrl: "" },
+                  data: { dataUrl: ulang },
+                })
+                .catch(() => ({ count: 0 }));
+            }
+            out[k] = ulang;
+            return;
+          }
           out[k] = !kini ? null : kini.dataUrl || (kini.driveFileId === rec.driveFileId ? dataUrl : null);
           return;
         }
@@ -437,6 +458,11 @@ export async function saveAssetToDriveAndCache(opts: {
   });
   memAssetCache.delete(opts.key);
   return { driveFileId };
+}
+
+/** Buang salinan memori sebuah aset tanpa menyentuh database. */
+export function lupakanAsetMemori(key: string): void {
+  memAssetCache.delete(key);
 }
 
 export async function deleteAssetFromCache(key: string): Promise<void> {

@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
-import { getSessionUser } from "@/lib/auth";
+import { getSessionUser, scopeSppgFilter } from "@/lib/auth";
 import type { FoodCategory, FoodSource } from "@prisma/client";
 
 const createFoodSchema = z.object({
@@ -48,6 +48,8 @@ const createFoodSchema = z.object({
 export async function GET(request: Request) {
   const user = await getSessionUser();
   if (!user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  // Admin dan auditor pusat melihat semua; akun berlingkup tanpa SPPG hanya melihat data umum.
+  const lingkupSppg = scopeSppgFilter(user);
 
   const { searchParams } = new URL(request.url);
   const q = searchParams.get("q")?.trim() || "";
@@ -57,7 +59,7 @@ export async function GET(request: Request) {
   const foods = await prisma.foodItem.findMany({
     where: {
       AND: [
-        user.sppgId ? { OR: [{ sppgId: null }, { sppgId: user.sppgId }] } : {},
+        lingkupSppg ? { OR: [{ sppgId: null }, { sppgId: lingkupSppg }] } : {},
         q
           ? {
               OR: [
