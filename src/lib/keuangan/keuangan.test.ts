@@ -17,6 +17,7 @@ import {
   nomorRelawan,
   terbilang,
 } from "./constants";
+import { bolehBukaBerkas } from "./berkas-akses";
 
 test("RBAC 1-link: pemisahan akses Modul Gizi vs Keuangan & PIC_DAPUR menggantikan KEPALA_SPPG", () => {
   // Gizi-only
@@ -85,4 +86,20 @@ test("Kalkulasi inti Keuangan MBG: nilaiLPDH, bagiRupiah, feeTransfer, nomor kwi
   // Nomor di atas 99 tidak boleh terpotong menjadi dua digit (review kedua, constants.ts:404).
   assert.equal(nomorBasti(101, "CPK02", "2026-12-01"), "101/BASTI/SPPG-CPK02/XII/2026");
   assert.equal(terbilang(1250000), "Satu juta dua ratus lima puluh ribu rupiah");
+});
+
+test("berkas: URL tempelan tidak membuka berkas dapur lain", () => {
+  const dasar = { peran: "akuntan", userId: "U-A", dapur: "D001", dapurArsipKwitansi: null };
+  // Berkas tercatat milik D002; akuntan D001 menempelkan ID-nya di top-up dapurnya sendiri.
+  assert.equal(bolehBukaBerkas({ ...dasar, asal: { userId: "U-B", dapurId: "D002" }, dapurRujukan: ["D001"] }), false);
+  assert.equal(bolehBukaBerkas({ ...dasar, asal: { userId: "U-B", dapurId: "D001" }, dapurRujukan: [] }), true);
+  assert.equal(bolehBukaBerkas({ ...dasar, asal: { userId: "U-A", dapurId: "" }, dapurRujukan: [] }), true);
+  // Berkas lama tanpa catatan asal: rujukan ke dua dapur berbeda ditolak.
+  assert.equal(bolehBukaBerkas({ ...dasar, asal: null, dapurRujukan: ["D001", "D002"] }), false);
+  assert.equal(bolehBukaBerkas({ ...dasar, asal: null, dapurRujukan: ["D001", "D001"] }), true);
+  // Arsip kwitansi buatan server menentukan pemilik.
+  assert.equal(bolehBukaBerkas({ ...dasar, asal: null, dapurArsipKwitansi: "D002", dapurRujukan: ["D001"] }), false);
+  assert.equal(bolehBukaBerkas({ ...dasar, peran: "aslap", asal: { userId: "U-B", dapurId: "D001" }, dapurRujukan: ["D001"] }), false);
+  assert.equal(bolehBukaBerkas({ ...dasar, peran: "admin", dapur: null, asal: null, dapurRujukan: ["D002"] }), true);
+  assert.equal(bolehBukaBerkas({ ...dasar, peran: "admin", dapur: null, asal: null, dapurRujukan: [] }), false);
 });

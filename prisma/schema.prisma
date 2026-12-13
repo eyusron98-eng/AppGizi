@@ -762,6 +762,17 @@ model FinAsset {
   updatedBy   String @default("")
 }
 
+// Asal berkas yang diunggah lewat aplikasi: dapur dan pengunggahnya dicatat server saat
+// unggah, bukan dari URL yang bisa diubah pengguna (review keempat, berkas/[id]/route.ts:35).
+model FinBerkas {
+  fileId    String @id
+  dapurId   String @default("")
+  userId    String
+  createdAt String
+
+  @@index([userId])
+}
+
 model FinAuditLog {
   id        Int    @id @default(autoincrement())
   timestamp String

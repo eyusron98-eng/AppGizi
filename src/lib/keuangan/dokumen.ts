@@ -55,6 +55,13 @@ export async function uploadBukti(me: FinActor, p: FinParams): Promise<FinResult
     mimeType: String(p.mimeType || "application/octet-stream"),
     shareAnyone: berkasKeuanganPublik(),
   });
+  // Catat asal berkas: hak buka berkas ditentukan dari catatan ini, bukan dari URL
+  // yang kemudian ditempel di transaksi (review keempat, berkas/[id]/route.ts:35).
+  await prisma.finBerkas.upsert({
+    where: { fileId: uploaded.id },
+    update: {},
+    create: { fileId: uploaded.id, dapurId: me.dapur || "", userId: me.id, createdAt: nowTimestamp() },
+  });
   await logFinActivity(me.id, "uploadBukti", `${fileName} (${uploaded.id})`);
   return { ok: true, data: { url: uploaded.url, id: uploaded.id } };
 }

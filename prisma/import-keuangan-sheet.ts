@@ -181,6 +181,18 @@ async function importAll() {
 
   // 2. Users (preserve h1$ password hashes, username, legacyUserId, role)
   const userRows = readSheetRows("Users", "A1:G500").slice(1).filter((r) => str(r[0]));
+  // Rencana dulu, tulis kemudian: hasil akhir admin aktif diperiksa sebelum satu baris
+  // pengguna pun diubah, di bawah kunci admin yang sama dengan menu pengguna
+  // (review keempat, import-keuangan-sheet.ts:165).
+  type RencanaUser =
+    | { tolak: true; legacyUserId: string; username: string; peranSheet: string }
+    | {
+        tolak: false;
+        legacyUserId: string;
+        data: { username: string; name: string; passwordHash: string; role: UserRole; sppgId: string | null; isActive: boolean };
+        email: string;
+      };
+  const rencanaUser: RencanaUser[] = [];
   for (const r of userRows) {
     const legacyUserId = str(r[0]);
     const username = str(r[1]).toLowerCase();
@@ -190,10 +202,7 @@ async function importAll() {
     if (!role) {
       // Akun lama dengan peran tak dikenal dinonaktifkan, jangan dibiarkan dengan peran
       // lamanya (review ketiga, import-keuangan-sheet.ts:165).
-      const n = await prisma.user.updateMany({ where: { legacyUserId }, data: { isActive: false } });
-      console.warn(
-        `⚠ Pengguna ${legacyUserId} (${username}) ${n.count ? "dinonaktifkan" : "dilewati"}: peran "${str(r[4])}" tidak dikenal/kosong.`
-      );
+      rencanaUser.push({ tolak: true, legacyUserId, username, peranSheet: str(r[4]) });
       continue;
     }
     // Sandi teks biasa di sheet di-hash sebelum disimpan; hash h1$ dan bcrypt dipertahankan.
@@ -205,29 +214,51 @@ async function importAll() {
     const isActive = str(r[6]).toUpperCase() !== "TIDAK";
     const sppgId = dapurId ? dapurToSppgId.get(dapurId) ?? null : null;
     const email = `${legacyUserId.toLowerCase().replace(/[^a-z0-9_-]/g, "")}@keuangan.mbg.local`;
-
-    await prisma.user.upsert({
-      where: { legacyUserId },
-      update: {
-        username,
-        name: nama,
-        passwordHash,
-        role,
-        sppgId,
-        isActive,
-      },
-      create: {
-        legacyUserId,
-        username,
-        name: nama,
-        email,
-        passwordHash,
-        role,
-        sppgId,
-        isActive,
-      },
+    rencanaUser.push({
+      tolak: false,
+      legacyUserId,
+      data: { username, name: nama, passwordHash, role, sppgId, isActive },
+      email,
     });
   }
+
+  await prisma.$transaction(
+    async (tx) => {
+      await tx.$queryRaw`SELECT 1 AS ok FROM (SELECT pg_advisory_xact_lock(hashtext(${"fin:admin-aktif"}))) AS k`;
+      const disentuh = new Set(rencanaUser.map((x) => x.legacyUserId));
+      const adminTetap = await tx.user.count({
+        where: {
+          role: "ADMIN_PUSAT",
+          isActive: true,
+          OR: [{ legacyUserId: null }, { legacyUserId: { notIn: [...disentuh] } }],
+        },
+      });
+      const adminDariSheet = rencanaUser.filter(
+        (x) => !x.tolak && x.data.role === "ADMIN_PUSAT" && x.data.isActive,
+      ).length;
+      const adminSekarang = await tx.user.count({ where: { role: "ADMIN_PUSAT", isActive: true } });
+      if (adminSekarang > 0 && adminTetap + adminDariSheet < 1) {
+        throw new Error(
+          "Impor dibatalkan: sesudah impor tidak ada admin pusat aktif. Pastikan minimal satu baris Users berperan admin dan aktif.",
+        );
+      }
+      for (const u of rencanaUser) {
+        if (u.tolak) {
+          const n = await tx.user.updateMany({ where: { legacyUserId: u.legacyUserId }, data: { isActive: false } });
+          console.warn(
+            `⚠ Pengguna ${u.legacyUserId} (${u.username}) ${n.count ? "dinonaktifkan" : "dilewati"}: peran "${u.peranSheet}" tidak dikenal/kosong.`,
+          );
+          continue;
+        }
+        await tx.user.upsert({
+          where: { legacyUserId: u.legacyUserId },
+          update: u.data,
+          create: { legacyUserId: u.legacyUserId, email: u.email, ...u.data },
+        });
+      }
+    },
+    { timeout: 120_000 },
+  );
   console.log(`✓ Users Keuangan diimpor: ${userRows.length}`);
 
   // Hapus snapshot lama dan muat yang baru dalam SATU transaksi: bila satu tab gagal

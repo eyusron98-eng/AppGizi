@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { canAccessKeuangan, getSessionUser } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { resolveFinActor } from "@/lib/keuangan/context";
+import { bolehBukaBerkas } from "@/lib/keuangan/berkas-akses";
 import { downloadDriveFile, driveFileIdDari } from "@/lib/keuangan/drive";
 
 /**
@@ -9,7 +10,6 @@ import { downloadDriveFile, driveFileIdDari } from "@/lib/keuangan/drive";
  * dapur yang berhak. Berkas baru tidak lagi dibagikan "siapa saja yang punya link"
  * (review kedua, pengajuan.ts:283; triase temuan 49).
  */
-const SEMUA_DAPUR = new Set(["admin", "yayasan", "asisten"]);
 
 export async function GET(request: Request, ctx: { params: Promise<{ id: string }> }) {
   const { id } = await ctx.params;
@@ -27,7 +27,7 @@ export async function GET(request: Request, ctx: { params: Promise<{ id: string 
   // Cari catatan yang merujuk berkas ini untuk mengetahui dapurnya. Pencarian "contains"
   // hanya penyaring awal; kecocokan ditentukan oleh ID Drive yang persis sama (review ketiga).
   const persis = <T extends { url: string }>(rows: T[]) => rows.find((r) => driveFileIdDari(r.url) === id);
-  const [txRows, vaRows, notaRows, kwRows, unggahSendiri, insentifRows] = await Promise.all([
+  const [txRows, vaRows, notaRows, kwRows, asal, insentifRows] = await Promise.all([
     prisma.finTransaksi
       .findMany({ where: { buktiUrl: { contains: id } }, select: { dapurId: true, buktiUrl: true }, take: 20 })
       .then((r) => r.map((x) => ({ dapurId: x.dapurId, url: x.buktiUrl }))),
@@ -42,12 +42,9 @@ export async function GET(request: Request, ctx: { params: Promise<{ id: string 
       select: { dapurId: true, fileId: true, url: true },
       take: 20,
     }),
-    // Bukti yang baru diunggah tapi belum tersimpan di transaksi: boleh dilihat pengunggahnya.
-    // ID asli selalu di akhir catatan, jadi nama berkas buatan pengguna tidak bisa menirunya.
-    prisma.finAuditLog.findFirst({
-      where: { userId: me.id, action: "uploadBukti", reference: { endsWith: `(${id})` } },
-      select: { id: true },
-    }),
+    // Asal berkas yang dicatat server saat unggah. Catatan log aktivitas tidak lagi dipakai
+    // sebagai bukti unggah, karena impor Sheet ikut menyalin log (review keempat).
+    prisma.finBerkas.findUnique({ where: { fileId: id } }),
     // Kuitansi insentif bertanda tangan yang diunggah PIC (review ketiga, lpdh.ts:688).
     prisma.finInsentifBayar
       .findMany({ where: { dataJson: { contains: id } }, select: { dapurId: true, dataJson: true }, take: 20 })
@@ -67,18 +64,14 @@ export async function GET(request: Request, ctx: { params: Promise<{ id: string 
   const insentif = persis(insentifRows);
   const kw = kwRows.find((r) => r.fileId === id || driveFileIdDari(r.url) === id);
 
-  const dapurRujukan = [tx, va, nota, insentif].filter(Boolean).map((r) => r!.dapurId);
-  let boleh = false;
-  if (SEMUA_DAPUR.has(me.role)) {
-    boleh = Boolean(dapurRujukan.length || kw || unggahSendiri);
-  } else if (me.role === "akuntan" || me.role === "pic") {
-    boleh = Boolean(
-      unggahSendiri || (me.dapur && (dapurRujukan.includes(me.dapur) || kw?.dapurId === me.dapur))
-    );
-  } else if (me.role === "aslap") {
-    // Arsip kwitansi berisi nominal per orang: tidak untuk aslap.
-    boleh = Boolean(unggahSendiri);
-  }
+  const boleh = bolehBukaBerkas({
+    peran: me.role,
+    userId: me.id,
+    dapur: me.dapur,
+    asal: asal ? { userId: asal.userId, dapurId: asal.dapurId } : null,
+    dapurArsipKwitansi: kw ? kw.dapurId : null,
+    dapurRujukan: [tx, va, nota, insentif].filter(Boolean).map((r) => r!.dapurId),
+  });
   if (!boleh) return NextResponse.json({ ok: false, error: "Berkas tidak ditemukan" }, { status: 404 });
 
   const thumb = new URL(request.url).searchParams.get("thumb") === "1";
