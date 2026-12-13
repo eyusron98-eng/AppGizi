@@ -40,7 +40,7 @@ import {
   terbilang,
   todayStr,
 } from "./constants";
-import { getAssetDataUrl, uploadToGoogleDrive } from "./drive";
+import { berkasKeuanganPublik, getAssetDataUrl, uploadToGoogleDrive } from "./drive";
 import {
   computeVADb,
   findPeriodeCoveringDateDb,
@@ -280,7 +280,7 @@ async function buatKuitansiAuto(
     buffer: Buffer.from(html, "utf8"),
     fileName: nama,
     mimeType: "text/html",
-    shareAnyone: true,
+    shareAnyone: berkasKeuanganPublik(),
   });
   return uploaded.url;
 }
@@ -556,6 +556,9 @@ export async function getPengajuan(
   p: FinParams,
   getBADaftarFn: (me: FinActor, p: FinParams) => Promise<FinResult>
 ): Promise<FinResult> {
+  // Aslap tidak punya halaman pengajuan; dulu ia jatuh ke cabang lingkup pusat dan bisa
+  // membaca pengajuan serta rekening dapur lain (review kedua, pengajuan.ts:561).
+  if (me.role === "aslap") return { ok: false, error: "Akses ditolak" };
   const dapurs = await listDapurRows();
   let target: string[] = [];
   if (me.role === "akuntan" || me.role === "pic") target = me.dapur ? [me.dapur] : [];

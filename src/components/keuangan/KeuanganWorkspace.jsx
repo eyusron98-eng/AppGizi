@@ -49,10 +49,19 @@ const fmtDateRange = (a, b) => {
 const getBulan = s => { const d = new Date(s); return isNaN(d) ? '' : BULAN_FULL[d.getMonth()]; };
 const getTglDayMonth = s => { const d = new Date(s); return isNaN(d) ? '' : d.getDate() + ' ' + BULAN_SHORT[d.getMonth()]; };
 const fmtDDMMYYYY = s => { const d = new Date(s); if (isNaN(d)) return ''; const p = n => (n < 10 ? '0' + n : '' + n); return p(d.getDate()) + '-' + p(d.getMonth()+1) + '-' + d.getFullYear(); };
+// Berkas Drive keuangan tidak lagi dibagikan publik; buka lewat rute yang memeriksa
+// sesi, peran dan dapur (review kedua, pengajuan.ts:283).
+const driveFileId = url => {
+  const s = String(url || '');
+  if (!/^https:\/\/(drive|docs)\.google\.com\//.test(s)) return '';
+  const m = s.match(/\/d\/([A-Za-z0-9_-]{10,})/) || s.match(/[?&]id=([A-Za-z0-9_-]{10,})/);
+  return m ? m[1] : '';
+};
+const berkasUrl = url => { const id = driveFileId(url); return id ? '/api/keuangan/berkas/' + id : (url || ''); };
 const driveThumb = url => {
   if (!url) return '';
-  const m = url.match(/\/d\/([^\/]+)/) || url.match(/id=([^&]+)/);
-  return m ? 'https://drive.google.com/thumbnail?id=' + m[1] + '&sz=w1000' : url;
+  const id = driveFileId(url);
+  return id ? '/api/keuangan/berkas/' + id + '?thumb=1' : url;
 };
 
 // Token sesi dikirim otomatis; kalau server bilang sesi tidak valid → paksa login ulang
@@ -94,9 +103,13 @@ const READ_CACHE_TTL = {
   getKwitansiHarian: 90000, getTugasHarian: 90000, getUsers: 180000,
 };
 const API_STORAGE_KEY = 'mbg_api_cache_v3';
-// Respons berisi gambar tanda tangan tidak boleh tersimpan di localStorage (bisa dibaca
-// pengguna lain di perangkat bersama). Tetap boleh di-cache di memori selama tab terbuka.
-const API_NO_PERSIST = { getTtd: 1, getTtdPengesahan: 1, getPenandatangan: 1 };
+// Respons berisi gambar tanda tangan atau nomor rekening tidak boleh tersimpan di
+// localStorage (bisa dibaca pengguna lain di perangkat bersama). Tetap boleh di-cache di
+// memori selama tab terbuka (review kedua, KeuanganWorkspace.jsx:99).
+const API_NO_PERSIST = {
+  getTtd: 1, getTtdPengesahan: 1, getPenandatangan: 1,
+  getBeritaAcara: 1, getPenerima: 1, getDataPenerima: 1, getBankVA: 1, getKwitansiCetak: 1,
+};
 function apiCacheKeyAction(k) { return String(k).split('|')[3] || ''; }
 try { localStorage.removeItem('mbg_api_cache_v2'); } catch (e) {}
 const API_STORAGE_TTL = 600000;   // 10 menit di localStorage
@@ -109,11 +122,19 @@ let _apiSaveTimer = 0;
     if (!raw) return;
     const map = JSON.parse(raw) || {};
     const now = Date.now();
+    let adaTerlarang = false;
     Object.keys(map).forEach(function(k) {
+      // Buang entri lama yang dulu sempat tersimpan sebelum aksinya masuk API_NO_PERSIST.
+      if (API_NO_PERSIST[apiCacheKeyAction(k)]) { adaTerlarang = true; return; }
       if (map[k] && map[k].v && (now - map[k].t < API_STORAGE_TTL)) {
         _apiCache[k] = { t: map[k].t, v: map[k].v, fromDisk: true };
       }
     });
+    if (adaTerlarang) {
+      const bersih = {};
+      Object.keys(map).forEach(function(k) { if (!API_NO_PERSIST[apiCacheKeyAction(k)]) bersih[k] = map[k]; });
+      localStorage.setItem(API_STORAGE_KEY, JSON.stringify(bersih));
+    }
   } catch (e) {}
 })();
 function flushApiCacheStorage() {
@@ -2658,7 +2679,7 @@ function RencanaItemModal({ x, ctx, hari, kategori, bisaUbah, pmap, onClose, onS
     {f.kategori && !kuitansi && <>
       <Field label="Nomor nota / bukti" hint="Opsional; kosong = nomor dibuat otomatis."><input value={f.nota_no || ''} disabled={!bisaUbah} onChange={function(e) { set('nota_no', e.target.value); }} style={inputStyle} placeholder="cth. NT-0012" aria-label="Nomor nota rencana"/></Field>
       {bisaUbah ? <Field label="Bukti / nota *" hint="Wajib diunggah sebelum diajukan."><BuktiPicker bukti={notaFile} setBukti={setNotaFile} existing={f.nota_url}/></Field>
-        : f.nota_url && <div className="mb-3 text-xs"><a href={f.nota_url} target="_blank" rel="noopener" className="underline" style={{ color: COLORS.blue }}>Lihat bukti/nota</a></div>}
+        : f.nota_url && <div className="mb-3 text-xs"><a href={berkasUrl(f.nota_url)} target="_blank" rel="noopener" className="underline" style={{ color: COLORS.blue }}>Lihat bukti/nota</a></div>}
     </>}
     {f.kategori && kuitansi && <div className="rounded-lg p-2.5 mb-3 text-xs" style={{ background: '#E8F1EC', color: COLORS.deep }}>
       {I.check} <b>Kuitansi / bukti pembayaran dibuat otomatis</b> (PDF) saat pengajuan disetujui.
@@ -2894,9 +2915,9 @@ function LpdhPage({ session, scope, toast }) {
             <div className="flex items-center justify-between gap-2">
               <div className="min-w-0"><div className="truncate" style={{ color: COLORS.ink }}>Insentif {fmt(t.riil)}{t.no_bukti ? ' · kuitansi ' + t.no_bukti : ''}</div>
                 <div className="text-xs" style={{ color: ppk ? COLORS.green : '#9A6A0B' }}>{ppk ? 'Pernyataan PPK ' + ppk + (k.no_ppk ? '' : ' (nomor terakhir)') : 'Nomor pernyataan PPK belum pernah diketik'}</div>
-                <div className="text-xs" style={{ color: ttd ? COLORS.green : '#9A6A0B' }}>{kwIns ? <>Kuitansi bertanda tangan ✓ (otomatis, tertaut di LPDH) <a href={kwIns} target="_blank" rel="noopener" className="underline">lihat</a></>
+                <div className="text-xs" style={{ color: ttd ? COLORS.green : '#9A6A0B' }}>{kwIns ? <>Kuitansi bertanda tangan ✓ (otomatis, tertaut di LPDH) <a href={berkasUrl(kwIns)} target="_blank" rel="noopener" className="underline">lihat</a></>
                   : k.ttd_otomatis ? 'Kuitansi bertanda tangan dibuat otomatis saat LPDH diunduh'
-                  : ttd ? <>Kuitansi bertanda tangan Mitra ✓ {k.ttd_url && <a href={k.ttd_url} target="_blank" rel="noopener" className="underline">lihat</a>}</> : 'TTD akuntan / PIC belum diunggah di Profil — kuitansi belum bisa ditandatangani otomatis'}</div></div>
+                  : ttd ? <>Kuitansi bertanda tangan Mitra ✓ {k.ttd_url && <a href={berkasUrl(k.ttd_url)} target="_blank" rel="noopener" className="underline">lihat</a>}</> : 'TTD akuntan / PIC belum diunggah di Profil — kuitansi belum bisa ditandatangani otomatis'}</div></div>
               <div className="flex flex-col gap-1 shrink-0">
                 {bisaIsi && <label className="inline-flex items-center justify-center gap-1 rounded-lg px-3 py-2 text-xs font-semibold cursor-pointer whitespace-nowrap" style={{ background: ttd ? 'transparent' : COLORS.green, color: ttd ? COLORS.green : '#fff', border: '1px solid ' + (ttd ? COLORS.line : COLORS.green), minHeight: 36 }}>
                   {unggahTtd === t.id ? I.spinner : I.camera} {ttd ? 'Ganti ttd' : 'Unggah ttd'}
@@ -4268,7 +4289,7 @@ function Laporan({ session, scope, toast }) {
                       style={{ maxWidth: '100%', maxHeight: 360, objectFit: 'contain', border: '1px solid ' + COLORS.line, borderRadius: 4 }}
                       onError={function(e){ e.target.style.display = 'none'; e.target.nextSibling && (e.target.nextSibling.style.display = 'block'); }}/>
                     <div style={{ display: 'none', padding: 16, color: COLORS.muted, fontSize: 11 }}>
-                      [Bukti tidak dapat ditampilkan — link: <a href={l.tx.bukti_url} target="_blank" rel="noopener">{l.tx.bukti_url}</a>]
+                      [Bukti tidak dapat ditampilkan — link: <a href={berkasUrl(l.tx.bukti_url)} target="_blank" rel="noopener">{l.tx.bukti_url}</a>]
                     </div>
                   </div>
                 </div>;
@@ -4501,7 +4522,7 @@ function Riwayat({ session, scope, toast, refreshKey }) {
                     <td className="px-3 py-2 text-right font-semibold num" style={{ color: COLORS.ink }}>{fmt(row.saldo)}</td>
                     <td className="px-3 py-2 text-center">
                       {isTx && row.tx && row.tx.bukti_url ? (
-                        <a href={row.tx.bukti_url} target="_blank" rel="noopener" title="Lihat bukti"
+                        <a href={berkasUrl(row.tx.bukti_url)} target="_blank" rel="noopener" title="Lihat bukti"
                           className="inline-flex items-center justify-center rounded p-1.5"
                           style={{ color: COLORS.green, border: '1px solid ' + COLORS.line }}>{I.image}</a>
                       ) : (
@@ -4744,7 +4765,7 @@ function BukuBesar({ session, scope, toast }) {
                   </td>
                   <td className="px-3 py-2 text-center">
                     {isTx && row.tx && row.tx.bukti_url ? (
-                      <a href={row.tx.bukti_url} target="_blank" rel="noopener" title="Lihat bukti"
+                      <a href={berkasUrl(row.tx.bukti_url)} target="_blank" rel="noopener" title="Lihat bukti"
                         className="inline-flex items-center justify-center rounded p-1.5"
                         style={{ color: COLORS.green, border: '1px solid ' + COLORS.line }}>{I.image}</a>
                     ) : (
@@ -5702,7 +5723,7 @@ function ItemRow({ it, actions, children }) {
         <div className="text-[11px] mt-0.5" style={{ color: COLORS.muted }}>{it.jenis} · {it.kategori}</div>
         {(it.rincian || []).length > 0 && <div className="text-[11px] mt-1" style={{ color: COLORS.ink }}>
           {it.rincian.map(function(x, i) { return <span key={i}>{i ? ' · ' : ''}{x.nama} {String(x.volume).replace('.', ',')} {x.satuan} × {fmtNoRp(x.harga)}</span>; })}</div>}
-        {it.nota_url && <a href={it.nota_url} target="_blank" rel="noopener" className="text-[11px] underline" style={{ color: COLORS.blue }}>Lihat bukti/nota{it.nota_no ? ' ' + it.nota_no : ''}</a>}
+        {it.nota_url && <a href={berkasUrl(it.nota_url)} target="_blank" rel="noopener" className="text-[11px] underline" style={{ color: COLORS.blue }}>Lihat bukti/nota{it.nota_no ? ' ' + it.nota_no : ''}</a>}
         <div className="text-xs mt-1" style={{ color: COLORS.ink }}>→ <b>{it.penerima_nama}</b> <span style={{ color: COLORS.muted }}>· {it.bank} {it.no_rek}</span></div>
         <div className="flex flex-wrap gap-1 mt-1.5"><StatusBadge status={it.status}/><ItemFlags it={it}/>{it.putaran > 1 && <MiniBadge bg={COLORS.paper} fg={COLORS.muted}>Putaran {it.putaran}</MiniBadge>}</div>
         {pendingSt(it) && it.rek_berubah && <div className="text-[11px] mt-1.5 rounded p-1.5" style={{ background: '#F8E9E5', color: COLORS.danger }}>
@@ -6892,7 +6913,7 @@ function KwitansiPage({ session, scope, toast }) {
           <div className="px-4 pt-3 text-[11px]" style={{ color: beda ? '#9A6A0B' : COLORS.green }}>
             Hadir <b>{nHadir}/{g.length}</b> · Total kehadiran <b>{fmt(tot)}</b> · Anggaran Akuntan <b>{fmt(ang)}</b>
             {beda ? ' — ⚠️ selisih ' + fmt(tot - ang) + ' (koordinasikan dengan Akuntan agar cocok)' : (ang > 0 ? ' · ✓ cocok' : '')}
-            {!isAslap && data.file && data.file[j[0]] ? <> · <a href={data.file[j[0]]} target="_blank" rel="noopener" className="underline">PDF tertaut di LPDH</a></> : ''}
+            {!isAslap && data.file && data.file[j[0]] ? <> · <a href={berkasUrl(data.file[j[0]])} target="_blank" rel="noopener" className="underline">PDF tertaut di LPDH</a></> : ''}
           </div>
           <div className="px-4 pt-1 pb-1 flex justify-between items-center"><Eyebrow>{j[1]}</Eyebrow>
             <span className="text-xs flex gap-3"><button onClick={function() { setRows(rows.map(function(x) { return x.jenis === j[0] ? Object.assign({}, x, { pilih: true }) : x; })); }} style={{ color: COLORS.blue }}>Semua</button>
@@ -8474,7 +8495,7 @@ function fmtTxVal(k, v) {
   if (v === undefined || v === null || v === '') return '—';
   if (k === 'riil' || k === 'unriil') return fmt(v);
   if (k === 'tanggal') return fmtDDMMYYYY(v);
-  if (k === 'bukti_url') return <a href={v} target="_blank" rel="noopener" style={{ color: COLORS.green, textDecoration: 'underline' }}>lihat</a>;
+  if (k === 'bukti_url') return <a href={berkasUrl(v)} target="_blank" rel="noopener" style={{ color: COLORS.green, textDecoration: 'underline' }}>lihat</a>;
   return String(v);
 }
 function RequestNotice({ alasan, setAlasan }) {

@@ -1,9 +1,13 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
+import { cookies } from "next/headers";
 import {
+  SESSION_COOKIE_NAME,
+  clearSessionCookie,
   getSessionUser,
   hashPassword,
+  verifySessionToken,
   setSessionCookie,
   verifyPassword,
   type SessionUser,
@@ -18,7 +22,15 @@ const updateProfileSchema = z.object({
 export async function GET() {
   const user = await getSessionUser();
   if (!user) {
+    // Akun nonaktif/terhapus: buang cookie supaya tidak diperpanjang.
+    await clearSessionCookie();
     return NextResponse.json({ user: null }, { status: 401 });
+  }
+  // Peran atau dapur berubah sejak login: terbitkan ulang cookie dengan data terkini.
+  const token = (await cookies()).get(SESSION_COOKIE_NAME)?.value;
+  const claims = token ? await verifySessionToken(token) : null;
+  if (claims && JSON.stringify(claims) !== JSON.stringify(user)) {
+    await setSessionCookie(user);
   }
   return NextResponse.json({ user });
 }

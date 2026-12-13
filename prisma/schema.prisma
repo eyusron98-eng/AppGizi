@@ -758,3 +758,13 @@ model FinAuditLog {
   @@index([timestamp])
   @@index([userId])
 }
+
+// Penghitung login gagal per akun dan per alamat IP (review kedua, login/route.ts:37).
+// key: "u:<identifier>" atau "ip:<alamat>"
+model LoginThrottle {
+  key         String    @id
+  failures    Int       @default(0)
+  windowStart DateTime  @default(now())
+  lockedUntil DateTime?
+  updatedAt   DateTime  @updatedAt
+}

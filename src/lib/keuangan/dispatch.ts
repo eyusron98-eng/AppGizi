@@ -106,7 +106,8 @@ export const READONLY_ACTIONS: ReadonlySet<string> = new Set([
   "getTxChanges",
   "getTtd",
   "getKwitansiHarian",
-  "getKwitansiCetak",
+  // getKwitansiCetak sengaja tidak di sini: ia memberi nomor kwitansi relawan yang belum
+  // bernomor, jadi menulis data dan hanya boleh lewat POST (review kedua, dispatch.ts:109).
   "getTugasHarian",
   "getBankVA",
   "getKwitansiPerlu",

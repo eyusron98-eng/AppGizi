@@ -2,6 +2,9 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { getDefaultLandingPath, setSessionCookie, verifyPassword } from "@/lib/auth";
+import { clientIp, lockedSeconds, recordFailure, recordSuccess } from "@/lib/login-throttle";
+
+const GAGAL = "Email/username atau kata sandi salah";
 
 const loginSchema = z.object({
   identifier: z.string().min(1, "Email atau username wajib diisi").optional(),
@@ -25,6 +28,17 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: "Email atau username wajib diisi" }, { status: 400 });
     }
 
+    // Batas percobaan gagal per akun dan per IP, dicek sebelum mencari akun
+    // (review kedua, login/route.ts:37). Pesan tetap umum supaya tidak membocorkan akun.
+    const ip = clientIp(request);
+    const wait = await lockedSeconds(rawId, ip);
+    if (wait > 0) {
+      return NextResponse.json(
+        { error: `Terlalu banyak percobaan masuk. Coba lagi dalam ${Math.ceil(wait / 60)} menit.` },
+        { status: 429, headers: { "Retry-After": String(wait) } }
+      );
+    }
+
     // Cocokkan email persis lebih dulu, baru username. Dengan OR + findFirst,
     // username seseorang yang sama dengan email orang lain bisa membuat
     // login mengarah ke akun yang salah.
@@ -37,19 +51,16 @@ export async function POST(request: Request) {
       (await prisma.user.findFirst({ where: { username: rawId }, include }));
 
     if (!user || !user.isActive) {
-      return NextResponse.json(
-        { error: "Email/username atau kata sandi salah" },
-        { status: 401 }
-      );
+      await recordFailure(rawId, ip);
+      return NextResponse.json({ error: GAGAL }, { status: 401 });
     }
 
     const valid = await verifyPassword(parsed.data.password, user.passwordHash);
     if (!valid) {
-      return NextResponse.json(
-        { error: "Email/username atau kata sandi salah" },
-        { status: 401 }
-      );
+      await recordFailure(rawId, ip);
+      return NextResponse.json({ error: GAGAL }, { status: 401 });
     }
+    await recordSuccess(rawId, ip);
 
     const sessionUser = {
       userId: user.id,

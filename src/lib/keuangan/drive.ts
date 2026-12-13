@@ -53,6 +53,15 @@ async function getDriveRwAccessToken(): Promise<string | null> {
   return data.access_token;
 }
 
+/**
+ * Berkas keuangan (bukti, kuitansi, arsip kwitansi) memuat nama dan rekening penerima.
+ * Bawaan: privat, dibuka lewat /api/keuangan/berkas/[id]. Setel KEUANGAN_BERKAS_PUBLIK=1
+ * hanya bila tautan di LPDH memang harus bisa dibuka pihak luar tanpa login.
+ */
+export function berkasKeuanganPublik(): boolean {
+  return process.env.KEUANGAN_BERKAS_PUBLIK === "1";
+}
+
 export async function uploadToGoogleDrive(opts: {
   buffer: Buffer;
   fileName: string;
@@ -164,6 +173,54 @@ export async function downloadDriveFileAsDataUrl(
     } finally {
       await fs.unlink(tmpOut).catch(() => {});
     }
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Unduh berkas Drive memakai Service Account, untuk disajikan lewat rute terautentikasi
+ * (/api/keuangan/berkas/[id]) sebagai ganti tautan "siapa saja yang punya link".
+ * thumb=true: untuk berkas non-gambar (PDF/HTML), kembalikan gambar pratinjau bila ada.
+ */
+export async function downloadDriveFile(
+  fileId: string,
+  thumb = false
+): Promise<{ buf: Buffer; mime: string; name: string } | null> {
+  if (!/^[A-Za-z0-9_-]{10,200}$/.test(fileId)) return null;
+  try {
+    const saToken = await getDriveRwAccessToken();
+    if (saToken) {
+      const auth = { Authorization: `Bearer ${saToken}` };
+      const metaRes = await fetch(
+        `https://www.googleapis.com/drive/v3/files/${fileId}?fields=name,mimeType,thumbnailLink&supportsAllDrives=true`,
+        { headers: auth }
+      );
+      if (!metaRes.ok) return null;
+      const meta = (await metaRes.json()) as { name?: string; mimeType?: string; thumbnailLink?: string };
+      const mime = meta.mimeType || "application/octet-stream";
+      if (thumb && !mime.startsWith("image/") && meta.thumbnailLink) {
+        const t = await fetch(meta.thumbnailLink.replace(/=s\d+$/, "=s1000"), { headers: auth });
+        if (t.ok) {
+          return {
+            buf: Buffer.from(await t.arrayBuffer()),
+            mime: t.headers.get("content-type") || "image/png",
+            name: meta.name || fileId,
+          };
+        }
+      }
+      const res = await fetch(
+        `https://www.googleapis.com/drive/v3/files/${fileId}?alt=media&supportsAllDrives=true`,
+        { headers: auth }
+      );
+      if (!res.ok) return null;
+      return { buf: Buffer.from(await res.arrayBuffer()), mime, name: meta.name || fileId };
+    }
+    const dataUrl = await downloadDriveFileAsDataUrl(fileId, "application/octet-stream");
+    if (!dataUrl) return null;
+    const m = dataUrl.match(/^data:([^;]+);base64,(.*)$/);
+    if (!m) return null;
+    return { buf: Buffer.from(m[2], "base64"), mime: m[1], name: fileId };
   } catch {
     return null;
   }

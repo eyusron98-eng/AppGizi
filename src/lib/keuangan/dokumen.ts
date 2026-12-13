@@ -27,6 +27,7 @@ import {
   todayStr,
 } from "./constants";
 import {
+  berkasKeuanganPublik,
   deleteAssetFromCache,
   getAssetBatch,
   getAssetDataUrl,
@@ -50,7 +51,7 @@ export async function uploadBukti(me: FinActor, p: FinParams): Promise<FinResult
     buffer: buf,
     fileName,
     mimeType: String(p.mimeType || "application/octet-stream"),
-    shareAnyone: true,
+    shareAnyone: berkasKeuanganPublik(),
   });
   await logFinActivity(me.id, "uploadBukti", `${fileName} (${uploaded.id})`);
   return { ok: true, data: { url: uploaded.url, id: uploaded.id } };
@@ -430,7 +431,7 @@ export async function simpanKwitansiFile(me: FinActor, p: FinParams): Promise<Fi
     buffer: bytes,
     fileName: `KWITANSI_${jenis}_${kode}_${tanggal}.pdf`,
     mimeType: "application/pdf",
-    shareAnyone: true,
+    shareAnyone: berkasKeuanganPublik(),
   });
 
   const k = await konteksKwDb(dapurId, tanggal, jenis === "INSENTIF" ? undefined : []);

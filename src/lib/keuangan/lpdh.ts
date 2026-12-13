@@ -977,8 +977,12 @@ export async function getDataLPDH(me: FinActor, p: FinParams): Promise<FinResult
     .sort((a, b) => a.seq - b.seq);
 
   const kwitansiLinks: Record<string, string> = {};
-  for (const f of kwFileRows) {
-    if (/^https:\/\//.test(f.url)) kwitansiLinks[f.jenis] = f.url;
+  // Arsip PDF kwitansi memuat nominal per orang; aslap tidak menerimanya, sama seperti
+  // di getKwitansiHarian (review kedua, dispatch.ts:259).
+  if (me.role !== "aslap") {
+    for (const f of kwFileRows) {
+      if (/^https:\/\//.test(f.url)) kwitansiLinks[f.jenis] = f.url;
+    }
   }
   const kwitansiNomor: { PIC_SEKOLAH: string[]; KADER: string[]; RELAWAN: Record<string, string> } = {
     PIC_SEKOLAH: [],
