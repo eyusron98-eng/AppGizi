@@ -15,10 +15,11 @@ function getSecretKey(): Uint8Array {
 export async function proxy(request: NextRequest) {
   const { pathname } = request.nextUrl;
 
-  // Rute publik
+  // Rute publik & rute bridge server-to-server (diautentikasi token khusus di handler)
   if (
     pathname.startsWith("/login") ||
     pathname.startsWith("/api/auth") ||
+    pathname.startsWith("/api/integrasi/koperasi") ||
     pathname.startsWith("/manifest.json") ||
     pathname.startsWith("/icon")
   ) {
