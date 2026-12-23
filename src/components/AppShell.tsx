@@ -26,6 +26,7 @@ import {
   FileCheck2,
   ClipboardCheck,
   Handshake,
+  Activity,
 } from "lucide-react";
 import { ROLE_LABELS } from "@/lib/constants";
 import type { SessionUser } from "@/lib/auth";
@@ -38,6 +39,7 @@ const NAV_ITEMS: {
   adminOnly?: boolean;
 }[] = [
   { href: "/", label: "Dashboard Analitik", icon: LayoutDashboard, id: "nav-dashboard" },
+  { href: "/ringkasan", label: "Ringkasan Mingguan", icon: Activity, id: "nav-ringkasan" },
   { href: "/drive-sync", label: "Menu Drive & Konfirmasi AG", icon: FolderSync, id: "nav-drive-sync" },
   { href: "/calculator", label: "Kalkulator Gizi & Resep", icon: Calculator, id: "nav-calculator" },
   { href: "/kitchen-logs", label: "Pencatatan Dapur", icon: ChefHat, id: "nav-kitchen-logs" },
