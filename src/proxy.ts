@@ -5,15 +5,17 @@ import { jwtVerify } from "jose";
 const SESSION_COOKIE_NAME = "appgizi_session";
 
 function getSecretKey(): Uint8Array {
-  const secret =
-    process.env.JWT_SECRET || "appgizi-sppg-fallback-dev-secret-change-me";
+  const secret = String(process.env.JWT_SECRET || "").trim();
+  if (!secret || secret.length < 16) {
+    throw new Error("JWT_SECRET belum dikonfigurasi di variabel lingkungan.");
+  }
   return new TextEncoder().encode(secret);
 }
 
 export async function proxy(request: NextRequest) {
   const { pathname } = request.nextUrl;
 
-  // Public routes
+  // Rute publik
   if (
     pathname.startsWith("/login") ||
     pathname.startsWith("/api/auth") ||
@@ -35,7 +37,25 @@ export async function proxy(request: NextRequest) {
   }
 
   try {
-    await jwtVerify(token, getSecretKey());
+    const { payload } = await jwtVerify(token, getSecretKey());
+
+    // Wajib ganti kata sandi saat login pertama sebelum mengakses halaman/API lain
+    if (Boolean(payload.mustChangePassword)) {
+      if (pathname === "/ganti-sandi") {
+        return NextResponse.next();
+      }
+      if (pathname.startsWith("/api/")) {
+        return NextResponse.json(
+          {
+            error: "Anda wajib mengganti kata sandi terlebih dahulu sebelum menggunakan aplikasi.",
+            mustChangePassword: true,
+          },
+          { status: 403 }
+        );
+      }
+      return NextResponse.redirect(new URL("/ganti-sandi", request.url));
+    }
+
     return NextResponse.next();
   } catch {
     if (pathname.startsWith("/api/")) {

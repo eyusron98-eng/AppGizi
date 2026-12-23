@@ -1,12 +1,27 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { assertValidDriveId, parseServiceAccountFromEnv } from "./google-cli";
+import {
+  assertValidDriveId,
+  getDefaultDriveRootFolderId,
+  parseServiceAccountFromEnv,
+} from "./google-cli";
 
 describe("Google Service Account & Drive Helper", () => {
   it("memvalidasi format ID Google Drive dengan ketat", () => {
-    assert.equal(assertValidDriveId("1PUmMn8SyISrASb_YN-UlJCy1uo7lh4OG"), "1PUmMn8SyISrASb_YN-UlJCy1uo7lh4OG");
+    assert.equal(
+      assertValidDriveId("EXAMPLE_DRIVE_FOLDER_ID_123456"),
+      "EXAMPLE_DRIVE_FOLDER_ID_123456"
+    );
     assert.throws(() => assertValidDriveId("../etc/passwd"));
     assert.throws(() => assertValidDriveId("id; rm -rf /"));
+  });
+
+  it("wajib membaca ID folder Drive induk dari variabel lingkungan tanpa fallback hardcoded", () => {
+    assert.throws(() => getDefaultDriveRootFolderId({}));
+    assert.equal(
+      getDefaultDriveRootFolderId({ GOOGLE_DRIVE_MENU_FOLDER_ID: "SYNTHETIC_ROOT_ID_999" }),
+      "SYNTHETIC_ROOT_ID_999"
+    );
   });
 
   it("membaca kredensial dari pasangan EMAIL + PRIVATE_KEY dengan \\n", () => {

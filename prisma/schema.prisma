@@ -134,16 +134,17 @@ model Kitchen {
 }
 
 model User {
-  id           String   @id @default(cuid())
-  name         String
-  email        String   @unique
-  passwordHash String
-  role         UserRole
-  sppgId       String?
-  kitchenId    String?
-  isActive     Boolean  @default(true)
-  createdAt    DateTime @default(now())
-  updatedAt    DateTime @updatedAt
+  id                 String   @id @default(cuid())
+  name               String
+  email              String   @unique
+  passwordHash       String
+  mustChangePassword Boolean  @default(false)
+  role               UserRole
+  sppgId             String?
+  kitchenId          String?
+  isActive           Boolean  @default(true)
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
 
   sppg           Sppg?             @relation(fields: [sppgId], references: [id], onDelete: SetNull)
   kitchen        Kitchen?          @relation(fields: [kitchenId], references: [id], onDelete: SetNull)

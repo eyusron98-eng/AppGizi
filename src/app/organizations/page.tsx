@@ -77,14 +77,22 @@ export default function OrganizationsPage() {
     dailyCapacity: 1200,
   });
 
+  function generateClientPassword(length = 12): string {
+    const charset = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789@#$%&*";
+    const arr = new Uint32Array(length);
+    window.crypto.getRandomValues(arr);
+    return Array.from(arr, (n) => charset[n % charset.length]).join("");
+  }
+
   const [userForm, setUserForm] = useState({
     name: "",
     email: "",
-    password: "password123",
+    password: "",
     role: "OPERATOR_DAPUR",
     sppgId: "",
     kitchenId: "",
   });
+  const [showNewUserPassword, setShowNewUserPassword] = useState(false);
 
   async function loadAll() {
     const [sRes, uRes] = await Promise.all([
@@ -217,8 +225,9 @@ export default function OrganizationsPage() {
       setToast({ type: "err", text: d.error || "Gagal menambah pengguna" });
     } else {
       setModal(null);
-      setToast({ type: "ok", text: `Akun "${d.user.name}" berhasil dibuat.` });
-      setUserForm((p) => ({ ...p, name: "", email: "" }));
+      setToast({ type: "ok", text: `Akun "${d.user.name}" berhasil dibuat. Pengguna wajib mengganti kata sandi saat login pertama.` });
+      setUserForm((p) => ({ ...p, name: "", email: "", password: "" }));
+      setShowNewUserPassword(false);
       loadAll();
     }
   }
@@ -491,10 +500,33 @@ export default function OrganizationsPage() {
               <button type="button" onClick={() => setModal(null)}><X className="h-5 w-5" /></button>
             </div>
             <input required placeholder="Nama Lengkap" value={userForm.name} onChange={(e) => setUserForm({ ...userForm, name: e.target.value })} className="w-full rounded-xl border border-[#dfe5de] px-3 py-2 text-sm" />
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <input required type="email" placeholder="Email" value={userForm.email} onChange={(e) => setUserForm({ ...userForm, email: e.target.value })} className="rounded-xl border border-[#dfe5de] px-3 py-2 text-sm" />
-              <input required type="password" placeholder="Kata Sandi" value={userForm.password} onChange={(e) => setUserForm({ ...userForm, password: e.target.value })} className="rounded-xl border border-[#dfe5de] px-3 py-2 text-sm" />
+              <div className="flex gap-1.5">
+                <input
+                  required
+                  minLength={8}
+                  type={showNewUserPassword ? "text" : "password"}
+                  placeholder="Kata Sandi Awal (min 8)"
+                  value={userForm.password}
+                  onChange={(e) => setUserForm({ ...userForm, password: e.target.value })}
+                  className="min-w-0 flex-1 rounded-xl border border-[#dfe5de] px-3 py-2 text-sm"
+                />
+                <button
+                  type="button"
+                  onClick={() => {
+                    setUserForm((p) => ({ ...p, password: generateClientPassword(12) }));
+                    setShowNewUserPassword(true);
+                  }}
+                  className="shrink-0 rounded-xl border border-emerald-700 bg-emerald-50 px-2.5 py-2 text-xs font-semibold text-emerald-900 hover:bg-emerald-100 cursor-pointer"
+                >
+                  Acak
+                </button>
+              </div>
             </div>
+            <p className="text-[11px] text-[#52635b]">
+              Buat kata sandi awal unik per akun (tombol <strong>Acak</strong>). Pengguna wajib mengganti kata sandi saat login pertama.
+            </p>
             <select value={userForm.role} onChange={(e) => setUserForm({ ...userForm, role: e.target.value })} className="w-full rounded-xl border border-[#dfe5de] px-3 py-2 text-sm">
               {Object.entries(ROLE_LABELS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
             </select>

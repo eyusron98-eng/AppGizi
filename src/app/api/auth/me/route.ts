@@ -8,9 +8,10 @@ import {
   verifyPassword,
   type SessionUser,
 } from "@/lib/auth";
+import { validateNewPassword } from "@/lib/password-policy";
 
 const updateProfileSchema = z.object({
-  name: z.string().trim().min(2, "Nama minimal 2 karakter").max(100, "Nama terlalu panjang"),
+  name: z.string().trim().min(2, "Nama minimal 2 karakter").max(100, "Nama terlalu panjang").optional(),
   currentPassword: z.string().optional().default(""),
   newPassword: z.string().optional().default(""),
 });
@@ -51,20 +52,27 @@ export async function PATCH(request: Request) {
       return NextResponse.json({ error: "Akun tidak ditemukan" }, { status: 404 });
     }
 
-    const updateData: { name: string; passwordHash?: string } = { name };
+    const updateData: { name: string; passwordHash?: string; mustChangePassword?: boolean } = {
+      name: name ?? dbUser.name,
+    };
+
+    if (dbUser.mustChangePassword && (!newPassword || newPassword.trim().length === 0)) {
+      return NextResponse.json(
+        { error: "Anda wajib mengganti kata sandi terlebih dahulu sebelum memperbarui profil." },
+        { status: 400 }
+      );
+    }
 
     if (newPassword && newPassword.trim().length > 0) {
-      if (newPassword.length < 6) {
-        return NextResponse.json(
-          { error: "Kata sandi baru minimal 6 karakter" },
-          { status: 400 }
-        );
-      }
       if (!currentPassword) {
         return NextResponse.json(
           { error: "Masukkan kata sandi saat ini untuk mengganti kata sandi" },
           { status: 400 }
         );
+      }
+      const pwErr = validateNewPassword(newPassword, currentPassword);
+      if (pwErr) {
+        return NextResponse.json({ error: pwErr }, { status: 400 });
       }
       const validCurrent = await verifyPassword(currentPassword, dbUser.passwordHash);
       if (!validCurrent) {
@@ -74,6 +82,7 @@ export async function PATCH(request: Request) {
         );
       }
       updateData.passwordHash = await hashPassword(newPassword);
+      updateData.mustChangePassword = false;
     }
 
     const updated = await prisma.user.update({
@@ -90,6 +99,7 @@ export async function PATCH(request: Request) {
       sppgName: dbUser.sppg?.name || null,
       kitchenId: dbUser.kitchen?.id || null,
       kitchenName: dbUser.kitchen?.name || null,
+      mustChangePassword: updated.mustChangePassword,
     };
 
     await setSessionCookie(refreshedSession);

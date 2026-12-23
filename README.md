@@ -2,41 +2,38 @@
 
 Platform web responsif (PWA) berbasis **Next.js (App Router) + TypeScript + PostgreSQL + Prisma** untuk perhitungan gizi otomatis dari spreadsheet menu Google Drive setiap dapur, konfirmasi harian oleh Ahli Gizi (AG), pencatatan dapur, dan pelaporan periodik multi-SPPG.
 
-## Unit SPPG Terdaftar
-- **SPPG Cipaku 2** (`SPPG-CPK-02` — Dapur Cipaku 2)
-- **SPPG Cipeujeuh 2** (`SPPG-CPJ-02` — Dapur Cipeujeuh 2)
-- **SPPG Mekarsari** (`SPPG-MKS-01` — Dapur Mekarsari)
-- **SPPG Sukamukti** (`SPPG-SKM-01` — Dapur Sukamukti)
+## Unit SPPG
+- **SPPG Bandung Paseh Cipaku 2** (`CPK2`)
+- **SPPG Bandung Pacet Cipeujeuh 2** (`CPJ2`)
+- **SPPG Bandung Pacet Mekarsari 1** (`MKS`)
+- **SPPG Wangisagara** (`WGS`, alias lama: Sukamukti)
 
 ## Fitur Utama
 - **Menu Google Drive & Konfirmasi Harian AG (`/drive-sync`):**
-  - Membaca langsung struktur folder dapur → spreadsheet periode → tab tanggal harian dari Google Drive.
-  - Parsing otomatis **Porsi Besar (PB)** & **Porsi Kecil (PK)**, jumlah porsi, anggaran, konversi satuan (`pcs` → gram, estimasi serapan minyak), dan pencocokan bahan otomatis ke master **TKPI / DKBM / ING**.
-  - Pelacakan progres konfirmasi per hari (`✓ Terkonfirmasi`) + tombol *Lanjut ke Hari Berikutnya* + pencegahan duplikasi saat konfirmasi ulang.
-- **Database Pangan Berjenjang (`/foods`):** 85+ bahan pangan kurasi **TKPI Kemenkes**, **DKBM**, **Custom / Label ING Kemasan**, satuan **URT Indonesia**, dan **Import CSV**.
-- **Kalkulator Gizi & Resep Standar (`/calculator`):** Input Berat Kotor (+BDD%), Berat Bersih, Berat Matang ($F_k$), URT, Serapan Minyak, scaling porsi, panel transparansi rumus, dan evaluasi `% AKG` (Permenkes No. 28/2019) untuk 8 kelompok sasaran MBG.
-- **Sinkronisasi Excel `.xlsx` (`/excel-sync`):** Template `.xlsx` siap unduh, pembaca multi-sheet, *Smart Column Mapper*, upsert ke PostgreSQL, dan export penuh 3-sheet.
-- **Pencatatan Dapur (`/kitchen-logs`), Siklus Menu (`/menu-cycles`), Dashboard Analitik (`/`), & Laporan Periodik SPPG (`/reports`):** Export **PDF A4 siap cetak** (Kop SPPG & blok tanda tangan) dan **Excel `.xlsx` multi-sheet**.
+  - Membaca struktur folder dapur → spreadsheet periode → tab tanggal harian dari Google Drive berdasarkan variabel lingkungan `GOOGLE_DRIVE_MENU_FOLDER_ID`.
+  - Parsing otomatis **Porsi Besar (PB)** & **Porsi Kecil (PK)**, konversi satuan, estimasi serapan minyak, dan pencocokan bahan otomatis ke master **TKPI / DKBM / ING**.
+- **Database Pangan Berjenjang (`/foods`):** Bahan pangan kurasi **TKPI Kemenkes**, **DKBM**, **Custom / Label ING Kemasan**, satuan **URT Indonesia**, dan **Import CSV**.
+- **Kalkulator Gizi & Resep Standar (`/calculator`):** Input Berat Kotor (+BDD%), Berat Bersih, Berat Matang ($F_k$), URT, Serapan Minyak, scaling porsi, dan evaluasi `% AKG` (Permenkes No. 28/2019).
+- **Sinkronisasi Excel `.xlsx` (`/excel-sync`):** Template `.xlsx`, pembaca multi-sheet, *Smart Column Mapper*, upsert ke PostgreSQL, dan ekspor 3-sheet.
+- **Pencatatan Dapur (`/kitchen-logs`), Siklus Menu (`/menu-cycles`), Dashboard Analitik (`/`), & Laporan Periodik SPPG (`/reports`):** Ekspor **PDF A4 siap cetak** dan **Excel `.xlsx` multi-sheet**.
 
-## Menjalankan Secara Lokal
-```bash
-docker compose up -d
-cp .env.example .env
-npm install
-npm run db:push
-npm run db:seed
-npm test
-npm run dev
-```
+## Menjalankan Secara Lokal (Data Contoh)
+1. Siapkan database lokal dan salin templat variabel lingkungan:
+   ```bash
+   docker compose up -d
+   cp .env.example .env
+   ```
+2. Isi variabel wajib di `.env` (`DATABASE_URL`, `JWT_SECRET` minimal 32 karakter acak, dan `GOOGLE_DRIVE_MENU_FOLDER_ID` bila menguji Drive Sync).
+3. Pasang dependensi, terapkan skema lokal, dan jalankan seed lokal:
+   ```bash
+   npm install
+   npm run db:push
+   npm run db:seed
+   npm test
+   npm run dev
+   ```
 
-## Akun RBAC Bawaan (Kata Sandi: `password123`)
-| Role | Email | Cakupan |
-| :--- | :--- | :--- |
-| Admin Pusat | `admin@appgizi.id` | Seluruh 4 SPPG & Master |
-| Kepala SPPG | `kepala.cipaku@appgizi.id` | SPPG Cipaku 2 |
-| Ahli Gizi (AG) | `ag.cipaku@appgizi.id` | SPPG Cipaku 2 |
-| Ahli Gizi (AG) | `ag.cipeujeuh@appgizi.id` | SPPG Cipeujeuh 2 |
-| Ahli Gizi (AG) | `ag.mekarsari@appgizi.id` | SPPG Mekarsari |
-| Ahli Gizi (AG) | `ag.sukamukti@appgizi.id` | SPPG Sukamukti |
-| Operator Dapur | `dapur.cipaku@appgizi.id` | Dapur Cipaku 2 |
-| Auditor | `auditor@appgizi.id` | Read-only Pusat |
+## Keamanan Akun & Kata Sandi Awal
+- Tidak ada kata sandi bawaan tetap di kode maupun dokumentasi.
+- Saat `npm run db:seed` dijalankan **di terminal lokal**, skrip membangkitkan kata sandi acak unik per akun contoh baru dan mencetaknya **satu kali saja** di terminal lokal.
+- Setiap akun baru (dari seed maupun form tambah pengguna Admin Pusat) ditandai wajib mengganti kata sandi saat login pertama melalui halaman `/ganti-sandi`.

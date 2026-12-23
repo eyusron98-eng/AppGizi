@@ -1,6 +1,7 @@
 import { PrismaClient, FoodCategory, FoodSource, ComponentType, CookingMethod, WeightInputMode, MealTime, UserRole } from "@prisma/client";
 import bcrypt from "bcryptjs";
 import type { FoodNutrientSource, TargetGroupRef } from "../src/lib/nutrition-engine";
+import { generateSecurePassword, isLocalInteractiveTerminal } from "../src/lib/password-policy";
 
 const prisma = new PrismaClient();
 
@@ -883,15 +884,15 @@ async function main() {
   }
   console.log(`✓ ${FOOD_ITEMS.length} bahan pangan TKPI 2017/2019, DKBM & ING + satuan URT siap`);
 
-  // 3. Seed 4 Real SPPG & Kitchen Units dengan Kop Resmi MBG BGN
+  // 3. Seed 4 Unit SPPG & Dapur (data contoh lokal; kontak asli tidak disimpan di repo publik)
   const sppgData = [
     {
       code: "SPPG-CPK-02",
       name: "SPPG CIPAKU 02",
       region: "Kec. Paseh, Kab. Bandung, Jawa Barat",
-      address: "Jalan batu jengkol, RT 01 RW 14 Desa Cipaku Kecamatan Paseh Kabupaten Bandung Jawa Barat 40383",
-      phone: "08812273962",
-      email: "sppgcipaku2@gmail.com",
+      address: "Desa Cipaku, Kec. Paseh, Kab. Bandung, Jawa Barat",
+      phone: null as string | null,
+      email: null as string | null,
       headName: "Kepala SPPG Cipaku 02",
       nutritionistName: "Ahli Gizi SPPG Cipaku 02",
       letterheadNote: "SATUAN PELAYANAN PEMENUHAN GIZI",
@@ -899,10 +900,10 @@ async function main() {
     {
       code: "SPPG-CPJ-02",
       name: "SPPG BANDUNG PACET CIPEUJEUH 02",
-      region: "Kec. Ciparay, Kab. Bandung, Jawa Barat",
-      address: "Kp. Butul Girang Rt 01/ Rw 05, Kelurahan Cipeujeuh, Kecamatan Ciparay, Kabupaten Bandung, 40385",
-      phone: "085862809160",
-      email: "sppgcipeujeuh02@gmail.com",
+      region: "Kec. Pacet, Kab. Bandung, Jawa Barat",
+      address: "Desa Cipeujeuh, Kec. Pacet, Kab. Bandung, Jawa Barat",
+      phone: null as string | null,
+      email: null as string | null,
       headName: "Kepala SPPG Cipeujeuh 02",
       nutritionistName: "Ahli Gizi SPPG Cipeujeuh 02",
       letterheadNote: "SATUAN PELAYANAN PEMENUHAN GIZI",
@@ -911,7 +912,7 @@ async function main() {
       code: "SPPG-MKS-01",
       name: "SPPG BANDUNG PACET MEKARSARI 1",
       region: "Kec. Pacet, Kab. Bandung, Jawa Barat",
-      address: "Kp. Sukanagara RT 004 RW 006 Desa. Mekarsari, Kec. Pacet, Kab. Bandung, Jawa Barat 40385",
+      address: "Desa Mekarsari, Kec. Pacet, Kab. Bandung, Jawa Barat",
       phone: null as string | null,
       email: null as string | null,
       headName: "Kepala SPPG Mekarsari 1",
@@ -920,13 +921,13 @@ async function main() {
     },
     {
       code: "SPPG-SKM-01",
-      name: "SPPG SUKAMUKTI 01",
+      name: "SPPG WANGISAGARA",
       region: "Kab. Bandung, Jawa Barat",
-      address: "Desa Sukamukti, Kabupaten Bandung, Jawa Barat",
+      address: "Desa Wangisagara, Kabupaten Bandung, Jawa Barat",
       phone: null as string | null,
       email: null as string | null,
-      headName: "Kepala SPPG Sukamukti",
-      nutritionistName: "Ahli Gizi SPPG Sukamukti",
+      headName: "Kepala SPPG Wangisagara",
+      nutritionistName: "Ahli Gizi SPPG Wangisagara",
       letterheadNote: "SATUAN PELAYANAN PEMENUHAN GIZI",
     },
   ];
@@ -939,8 +940,6 @@ async function main() {
         name: s.name,
         region: s.region,
         address: s.address,
-        phone: s.phone,
-        email: s.email,
         letterheadNote: s.letterheadNote,
       },
       create: s,
@@ -952,7 +951,7 @@ async function main() {
     { code: "DPR-CIPAKU-2", sppgCode: "SPPG-CPK-02", name: "Dapur Cipaku 2", address: "Unit Dapur SPPG Cipaku 2", picName: "Koordinator Dapur Cipaku 2", dailyCapacity: 2800 },
     { code: "DPR-CIPEUJEUH-2", sppgCode: "SPPG-CPJ-02", name: "Dapur Cipeujeuh 2", address: "Unit Dapur SPPG Cipeujeuh 2", picName: "Koordinator Dapur Cipeujeuh 2", dailyCapacity: 2800 },
     { code: "DPR-MEKARSARI", sppgCode: "SPPG-MKS-01", name: "Dapur Mekarsari", address: "Unit Dapur SPPG Mekarsari", picName: "Koordinator Dapur Mekarsari", dailyCapacity: 2800 },
-    { code: "DPR-SUKAMUKTI", sppgCode: "SPPG-SKM-01", name: "Dapur Sukamukti", address: "Unit Dapur SPPG Sukamukti", picName: "Koordinator Dapur Sukamukti", dailyCapacity: 2500 },
+    { code: "DPR-SUKAMUKTI", sppgCode: "SPPG-SKM-01", name: "Dapur Wangisagara", address: "Unit Dapur SPPG Wangisagara", picName: "Koordinator Dapur Wangisagara", dailyCapacity: 2500 },
   ];
 
   const kitchenMap = new Map<string, { id: string; code: string; sppgId: string }>();
@@ -965,42 +964,59 @@ async function main() {
     });
     kitchenMap.set(saved.code, saved);
   }
-  console.log("✓ 4 SPPG & 4 Dapur Asli siap (Cipaku 2, Cipeujeuh 2, Mekarsari, Sukamukti)");
+  console.log("✓ 4 SPPG & 4 Dapur contoh lokal siap");
 
-  // 4. Seed RBAC Users untuk 4 SPPG Asli (password: password123)
-  const passwordHash = await bcrypt.hash("password123", 10);
-  const demoUsers: {
+  // 4. Seed akun RBAC contoh lokal dengan kata sandi acak unik per akun (wajib ganti saat login pertama)
+  const seedUsers: {
     email: string;
     name: string;
     role: UserRole;
     sppgCode?: string;
     kitchenCode?: string;
   }[] = [
-    { email: "admin@appgizi.id", name: "Yusron — Admin Pusat", role: "ADMIN_PUSAT" },
-    { email: "kepala.cipaku@appgizi.id", name: "Kepala SPPG Cipaku 2", role: "KEPALA_SPPG", sppgCode: "SPPG-CPK-02" },
-    { email: "ag.cipaku@appgizi.id", name: "Ahli Gizi Cipaku 2", role: "AHLI_GIZI", sppgCode: "SPPG-CPK-02" },
-    { email: "ag.cipeujeuh@appgizi.id", name: "Ahli Gizi Cipeujeuh 2", role: "AHLI_GIZI", sppgCode: "SPPG-CPJ-02" },
-    { email: "ag.mekarsari@appgizi.id", name: "Ahli Gizi Mekarsari", role: "AHLI_GIZI", sppgCode: "SPPG-MKS-01" },
-    { email: "ag.sukamukti@appgizi.id", name: "Ahli Gizi Sukamukti", role: "AHLI_GIZI", sppgCode: "SPPG-SKM-01" },
-    { email: "dapur.cipaku@appgizi.id", name: "Operator Dapur Cipaku 2", role: "OPERATOR_DAPUR", sppgCode: "SPPG-CPK-02", kitchenCode: "DPR-CIPAKU-2" },
-    { email: "auditor@appgizi.id", name: "Auditor Pusat", role: "AUDITOR" },
+    { email: "admin@appgizi.local", name: "Admin Pusat", role: "ADMIN_PUSAT" },
+    { email: "kepala.cipaku@appgizi.local", name: "Kepala SPPG Cipaku 2", role: "KEPALA_SPPG", sppgCode: "SPPG-CPK-02" },
+    { email: "ag.cipaku@appgizi.local", name: "Ahli Gizi Cipaku 2", role: "AHLI_GIZI", sppgCode: "SPPG-CPK-02" },
+    { email: "ag.cipeujeuh@appgizi.local", name: "Ahli Gizi Cipeujeuh 2", role: "AHLI_GIZI", sppgCode: "SPPG-CPJ-02" },
+    { email: "ag.mekarsari@appgizi.local", name: "Ahli Gizi Mekarsari", role: "AHLI_GIZI", sppgCode: "SPPG-MKS-01" },
+    { email: "ag.wangisagara@appgizi.local", name: "Ahli Gizi Wangisagara", role: "AHLI_GIZI", sppgCode: "SPPG-SKM-01" },
+    { email: "dapur.cipaku@appgizi.local", name: "Operator Dapur Cipaku 2", role: "OPERATOR_DAPUR", sppgCode: "SPPG-CPK-02", kitchenCode: "DPR-CIPAKU-2" },
+    { email: "auditor@appgizi.local", name: "Auditor Pusat", role: "AUDITOR" },
   ];
 
-  for (const u of demoUsers) {
-    await prisma.user.upsert({
-      where: { email: u.email },
-      update: {},
-      create: {
+  const createdCredentials: { email: string; role: UserRole; password: string }[] = [];
+  for (const u of seedUsers) {
+    const existing = await prisma.user.findUnique({ where: { email: u.email } });
+    if (existing) continue;
+    const plainPassword = generateSecurePassword(14);
+    const passwordHash = await bcrypt.hash(plainPassword, 10);
+    await prisma.user.create({
+      data: {
         email: u.email,
         name: u.name,
         passwordHash,
+        mustChangePassword: true,
         role: u.role,
         sppgId: u.sppgCode ? sppgMap.get(u.sppgCode)!.id : null,
         kitchenId: u.kitchenCode ? kitchenMap.get(u.kitchenCode)!.id : null,
       },
     });
+    createdCredentials.push({ email: u.email, role: u.role, password: plainPassword });
   }
-  console.log(`✓ ${demoUsers.length} akun RBAC siap (password: password123)`);
+
+  if (createdCredentials.length > 0) {
+    if (isLocalInteractiveTerminal()) {
+      console.log("\n=== KREDENSIAL AWAL LOKAL (DICETAK SEKALI SAJA — WAJIB GANTI SAAT LOGIN PERTAMA) ===");
+      for (const c of createdCredentials) {
+        console.log(`  [${c.role}] ${c.email}  ->  ${c.password}`);
+      }
+      console.log("======================================================================================\n");
+    } else {
+      console.log(`✓ ${createdCredentials.length} akun baru dibuat (sandi acak tidak dicetak di lingkungan non-lokal).`);
+    }
+  } else {
+    console.log(`✓ ${seedUsers.length} akun RBAC sudah tersedia (tidak menimpa sandi yang ada).`);
+  }
 
   // 5. Seed Standard Recipes (Paket Menu Lengkap MBG Siap Pakai)
   const recipesSeed: {

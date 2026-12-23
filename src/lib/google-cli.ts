@@ -4,8 +4,17 @@ import { SignJWT, importPKCS8 } from "jose";
 
 const execFileAsync = promisify(execFile);
 
-export const DEFAULT_DRIVE_ROOT_FOLDER_ID =
-  process.env.GOOGLE_DRIVE_MENU_FOLDER_ID || "1PUmMn8SyISrASb_YN-UlJCy1uo7lh4OG";
+export function getDefaultDriveRootFolderId(
+  env: Record<string, string | undefined> = process.env
+): string {
+  const id = String(env.GOOGLE_DRIVE_MENU_FOLDER_ID || "").trim();
+  if (!id) {
+    throw new Error(
+      "GOOGLE_DRIVE_MENU_FOLDER_ID belum diatur di variabel lingkungan."
+    );
+  }
+  return id;
+}
 
 const DRIVE_ID_REGEX = /^[a-zA-Z0-9_-]{5,120}$/;
 const GOOGLE_TOKEN_URL = "https://oauth2.googleapis.com/token";
