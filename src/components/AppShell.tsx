@@ -22,6 +22,9 @@ import {
   AlertCircle,
   BookMarked,
   ReceiptText,
+  Printer,
+  FileCheck2,
+  ClipboardCheck,
 } from "lucide-react";
 import { ROLE_LABELS } from "@/lib/constants";
 import type { SessionUser } from "@/lib/auth";
@@ -40,6 +43,9 @@ const NAV_ITEMS: {
   { href: "/menu-cycles", label: "Siklus Menu MBG", icon: CalendarRange, id: "nav-menu-cycles" },
   { href: "/tabel-induk", label: "Tabel Induk", icon: BookMarked, id: "nav-tabel-induk" },
   { href: "/nota", label: "Nota Belanja", icon: ReceiptText, id: "nav-nota" },
+  { href: "/struk", label: "Struk Operasional", icon: Printer, id: "nav-struk" },
+  { href: "/berita-acara", label: "Berita Acara", icon: FileCheck2, id: "nav-berita-acara" },
+  { href: "/lpdh", label: "LPDH Periode", icon: ClipboardCheck, id: "nav-lpdh" },
   { href: "/foods", label: "Database TKPI / DKBM", icon: Database, id: "nav-foods", adminOnly: true },
   { href: "/excel-sync", label: "Sinkronisasi Excel", icon: ArrowLeftRight, id: "nav-excel-sync", adminOnly: true },
   { href: "/reports", label: "Handbook & Laporan SPPG", icon: FileSpreadsheet, id: "nav-reports" },

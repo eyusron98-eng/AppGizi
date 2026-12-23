@@ -11,7 +11,7 @@
     "db:push": "prisma db push",
     "db:seed": "tsx prisma/seed.ts",
     "db:seed-tabel-induk": "tsx prisma/seed-tabel-induk.ts",
-    "test": "tsx --test src/lib/nutrition-engine.test.ts src/lib/excel-sync.test.ts src/lib/drive-menu-parser.test.ts src/lib/google-cli.test.ts src/lib/whatsapp-format.test.ts src/lib/password-policy.test.ts src/lib/tabel-induk.test.ts src/lib/nota.test.ts"
+    "test": "tsx --test src/lib/nutrition-engine.test.ts src/lib/excel-sync.test.ts src/lib/drive-menu-parser.test.ts src/lib/google-cli.test.ts src/lib/whatsapp-format.test.ts src/lib/password-policy.test.ts src/lib/tabel-induk.test.ts src/lib/nota.test.ts src/lib/struk-ba-lpdh.test.ts"
   },
   "dependencies": {
     "@prisma/client": "^6.19.3",
