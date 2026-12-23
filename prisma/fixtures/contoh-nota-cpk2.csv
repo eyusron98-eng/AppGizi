@@ -1,0 +1,6 @@
+no_nota,tgl_belanja,periode,dapur,pemasok,bahan,uraian,qty,satuan,harga_satuan,total,pos_biaya,jenis,keterangan
+CPK2-20261215-SUP-002-01,2026-12-15,2026-31,CPK2,SUP-002,BRS,Beras Premium Contoh Uji,50,kg,14500,725000,BB,RUTIN,Contoh data buatan uji coba Cipaku 2
+CPK2-20261215-SUP-002-02,2026-12-15,2026-31,CPK2,SUP-002,MNY,Minyak Goreng Kemasan Contoh,12,liter,18000,216000,BB,RUTIN,Contoh data buatan
+CPK2-20261216-SUP-003-01,2026-12-16,2026-31,CPK2,SUP-003,AYM,Daging Ayam Fillet Contoh,25.5,kg,38000,969000,BB,RUTIN,Contoh data buatan
+CPK2-20261216-SUP-004-01,2026-12-16,2026-31,CPK2,SUP-004,SYR,Wortel & Buncis Segar Contoh,15,kg,12000,180000,BB,TAMBAHAN,Belanja tambahan contoh buatan
+CPK2-20261216-SUP-005-01,2026-12-16,2026-31,CPK2,SUP-005,,Gas LPG 12kg Operasional Contoh,4,tabung,215000,860000,OP-GAS,RUTIN,Contoh operasional non-BB
