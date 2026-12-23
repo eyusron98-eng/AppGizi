@@ -112,6 +112,7 @@ model Sppg {
   recipes       Recipe[]
   menuCycles    MenuCycle[]
   periodReports PeriodReport[]
+  dapurInduk    DapurInduk?
 }
 
 model Kitchen {
@@ -433,3 +434,163 @@ model PeriodReport {
 
   @@index([sppgId, startDate, endDate])
 }
+
+// ============================================================================
+// TABEL INDUK BERSAMA (Tahap 2 — acuan kamus-data.md bagian 1 s.d. 7)
+// Catatan: Hanya menyimpan referensi entitas & kode baku. Data transaksi
+// Koperasi (KOP) dan Yayasan (YYS) tetap terpisah, tidak pernah disatukan.
+// ============================================================================
+
+enum StatusDapur {
+  AKTIF
+  BERHENTI_SEMENTARA
+  NONAKTIF
+}
+
+enum JenjangLayanan {
+  PAUD_KB_TK
+  SD
+  SMP
+  SMA_SMK
+  TIGA_B
+}
+
+enum JenisPemasok {
+  KOPERASI
+  USAHA_UMUM
+  UMKM_LOKAL
+  POKTAN
+}
+
+// 1. Entitas (YYS, KOP, PTN-TL)
+model Entitas {
+  id          String   @id @default(cuid())
+  kode        String   @unique
+  nama        String
+  bukuSendiri Boolean  @default(true)
+  catatan     String?
+  isActive    Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  dapurList DapurInduk[]
+}
+
+// 2. Dapur / SPPG (MKS, CPK2, CPJ2, WGS) — kode internal tidak pernah berubah
+model DapurInduk {
+  id            String      @id @default(cuid())
+  kode          String      @unique
+  entitasId     String
+  namaResmi     String
+  aliasNamaLama String?
+  kodeBgn       String?
+  status        StatusDapur @default(AKTIF)
+  sppgId        String?     @unique
+  createdAt     DateTime    @default(now())
+  updatedAt     DateTime    @updatedAt
+
+  entitas      Entitas        @relation(fields: [entitasId], references: [id], onDelete: Restrict)
+  sppg         Sppg?          @relation(fields: [sppgId], references: [id], onDelete: SetNull)
+  titikLayanan TitikLayanan[]
+
+  @@index([entitasId])
+  @@index([status])
+}
+
+// 3. Periode bersama (TAHUN-NOMOR, 10 hari layanan / 2 minggu) untuk semua dapur
+model Periode {
+  id             String   @id @default(cuid())
+  kode           String   @unique
+  tanggalMulai   DateTime
+  tanggalSelesai DateTime
+  hariLayanan    Int      @default(10)
+  catatan        String?
+  isActive       Boolean  @default(true)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  @@index([tanggalMulai, tanggalSelesai])
+}
+
+// 4. Titik layanan dan PM berdasarkan SPS BGN (pm_diantar dicatat harian di distribusi, bukan di sini)
+model TitikLayanan {
+  id           String         @id @default(cuid())
+  kodeTitik    String         @unique
+  dapurId      String
+  namaTitik    String
+  jenjang      JenjangLayanan
+  pmSps        Int
+  spsVersi     String
+  berlakuMulai DateTime
+  isActive     Boolean        @default(true)
+  createdAt    DateTime       @default(now())
+  updatedAt    DateTime       @updatedAt
+
+  dapur DapurInduk @relation(fields: [dapurId], references: [id], onDelete: Restrict)
+
+  @@index([dapurId, jenjang])
+}
+
+// 5. Pemasok (SUP-001 dst; satu kode di semua dapur; menandai pihak berelasi)
+model Pemasok {
+  id            String       @id @default(cuid())
+  kode          String       @unique
+  nama          String
+  jenis         JenisPemasok
+  pihakBerelasi Boolean      @default(false)
+  komoditas     String[]     @default([])
+  dapurDilayani String[]     @default([])
+  catatan       String?
+  isActive      Boolean      @default(true)
+  createdAt     DateTime     @default(now())
+  updatedAt     DateTime     @updatedAt
+
+  @@index([jenis, pihakBerelasi])
+}
+
+// 6. Bahan dan satuan baku + tabel konversi satuan pemasok
+model BahanInduk {
+  id         String   @id @default(cuid())
+  kode       String   @unique
+  kelompok   String
+  satuanBaku String
+  keterangan String?
+  isActive   Boolean  @default(true)
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  konversiSatuan KonversiSatuanBahan[]
+}
+
+model KonversiSatuanBahan {
+  id                 String   @id @default(cuid())
+  bahanId            String
+  satuanPemasok      String
+  faktorKeSatuanBaku Float
+  catatan            String?
+  isActive           Boolean  @default(true)
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
+
+  bahan BahanInduk @relation(fields: [bahanId], references: [id], onDelete: Cascade)
+
+  @@unique([bahanId, satuanPemasok])
+  @@index([bahanId])
+}
+
+// 7. Pos biaya (selaras dengan pos template LPDH PPK di mbg-keuangan)
+model PosBiaya {
+  id          String   @id @default(cuid())
+  kode        String   @unique
+  nama        String
+  kelompokPos String
+  lpdhSheet   String
+  lpdhBaris   Int?
+  isActive    Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@index([kelompokPos])
+  @@index([lpdhSheet, lpdhBaris])
+}
+
