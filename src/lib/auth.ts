@@ -2,6 +2,7 @@ import { SignJWT, jwtVerify } from "jose";
 import { cookies } from "next/headers";
 import bcrypt from "bcryptjs";
 import type { UserRole } from "@prisma/client";
+import { getJwtSecretFromEnv } from "./password-policy";
 
 export const SESSION_COOKIE_NAME = "appgizi_session";
 
@@ -14,12 +15,11 @@ export interface SessionUser {
   sppgName: string | null;
   kitchenId: string | null;
   kitchenName: string | null;
+  mustChangePassword: boolean;
 }
 
 function getSecretKey(): Uint8Array {
-  const secret =
-    process.env.JWT_SECRET || "appgizi-sppg-fallback-dev-secret-change-me";
-  return new TextEncoder().encode(secret);
+  return getJwtSecretFromEnv();
 }
 
 export async function hashPassword(plain: string): Promise<string> {
@@ -51,6 +51,7 @@ export async function verifySessionToken(token: string): Promise<SessionUser | n
       sppgName: payload.sppgName ? String(payload.sppgName) : null,
       kitchenId: payload.kitchenId ? String(payload.kitchenId) : null,
       kitchenName: payload.kitchenName ? String(payload.kitchenName) : null,
+      mustChangePassword: Boolean(payload.mustChangePassword),
     };
   } catch {
     return null;

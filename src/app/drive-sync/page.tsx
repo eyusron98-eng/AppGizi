@@ -112,7 +112,7 @@ function getYesterdayLocalIso(): string {
 }
 
 export default function DriveSyncPage() {
-  const [rootFolderId, setRootFolderId] = useState("1PUmMn8SyISrASb_YN-UlJCy1uo7lh4OG");
+  const [rootFolderId, setRootFolderId] = useState("");
   const [folders, setFolders] = useState<DriveFolder[]>([]);
   const [kitchens, setKitchens] = useState<KitchenOpt[]>([]);
   const [foods, setFoods] = useState<FoodOpt[]>([]);
@@ -180,9 +180,12 @@ export default function DriveSyncPage() {
   // Initial load: Auth role + Drive folders + PostgreSQL foods & target groups
   useEffect(() => {
     let cancelled = false;
+    const foldersUrl = rootFolderId.trim()
+      ? `/api/drive-sync/folders?rootId=${encodeURIComponent(rootFolderId.trim())}`
+      : "/api/drive-sync/folders";
     Promise.all([
       fetch("/api/auth/me").then((r) => (r.ok ? r.json() : null)),
-      fetch(`/api/drive-sync/folders?rootId=${encodeURIComponent(rootFolderId)}`).then((r) => r.json()),
+      fetch(foldersUrl).then((r) => r.json()),
       fetch("/api/foods").then((r) => (r.ok ? r.json() : { foods: [] })),
       fetch("/api/target-groups").then((r) => (r.ok ? r.json() : { targetGroups: [] })),
     ])

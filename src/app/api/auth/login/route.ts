@@ -51,6 +51,7 @@ export async function POST(request: Request) {
       sppgName: user.sppg?.name ?? null,
       kitchenId: user.kitchenId,
       kitchenName: user.kitchen?.name ?? null,
+      mustChangePassword: user.mustChangePassword,
     };
 
     await setSessionCookie(sessionUser);

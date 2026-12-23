@@ -94,8 +94,8 @@ export function AppShell({
       setProfileFeedback({ type: "err", text: "Nama minimal 2 karakter." });
       return;
     }
-    if (newPassword && newPassword.length < 6) {
-      setProfileFeedback({ type: "err", text: "Kata sandi baru minimal 6 karakter." });
+    if (newPassword && newPassword.length < 8) {
+      setProfileFeedback({ type: "err", text: "Kata sandi baru minimal 8 karakter." });
       return;
     }
     if (newPassword && newPassword !== confirmPassword) {

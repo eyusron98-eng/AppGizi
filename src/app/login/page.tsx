@@ -27,7 +27,11 @@ export default function LoginPage() {
         setLoading(false);
         return;
       }
-      router.push("/");
+      if (data.user?.mustChangePassword) {
+        router.push("/ganti-sandi");
+      } else {
+        router.push("/");
+      }
       router.refresh();
     } catch {
       setError("Koneksi ke server gagal");

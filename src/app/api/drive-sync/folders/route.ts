@@ -3,7 +3,7 @@ import { prisma } from "@/lib/prisma";
 import { getSessionUser } from "@/lib/auth";
 import {
   assertValidDriveId,
-  DEFAULT_DRIVE_ROOT_FOLDER_ID,
+  getDefaultDriveRootFolderId,
   getGoogleAuthMode,
   listDriveEntries,
 } from "@/lib/google-cli";
@@ -14,9 +14,10 @@ export async function GET(request: Request) {
 
   try {
     const { searchParams } = new URL(request.url);
-    const rootId = assertValidDriveId(
-      searchParams.get("rootId") || DEFAULT_DRIVE_ROOT_FOLDER_ID
-    );
+    const requestedRootId =
+      user.role === "ADMIN_PUSAT" ? (searchParams.get("rootId") || "").trim() : "";
+    const rawRootId = requestedRootId || getDefaultDriveRootFolderId();
+    const rootId = assertValidDriveId(rawRootId);
 
     const kitchenWhere =
       user.role === "ADMIN_PUSAT"
