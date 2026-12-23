@@ -12,6 +12,8 @@ enum UserRole {
   KEPALA_SPPG
   AHLI_GIZI
   OPERATOR_DAPUR
+  AKUNTAN_SPPG
+  PETUGAS_BELANJA
   AUDITOR
 }
 
@@ -149,9 +151,11 @@ model User {
 
   sppg           Sppg?             @relation(fields: [sppgId], references: [id], onDelete: SetNull)
   kitchen        Kitchen?          @relation(fields: [kitchenId], references: [id], onDelete: SetNull)
-  createdLogs    KitchenDailyLog[] @relation("LogCreator")
-  verifiedLogs   KitchenDailyLog[] @relation("LogVerifier")
-  createdReports PeriodReport[]
+  createdLogs       KitchenDailyLog[] @relation("LogCreator")
+  verifiedLogs      KitchenDailyLog[] @relation("LogVerifier")
+  createdReports    PeriodReport[]
+  notaDicatat       Nota[]            @relation("NotaPencatat")
+  notaBuktiDiunggah NotaBukti[]       @relation("NotaBuktiUploader")
 
   @@index([sppgId])
   @@index([kitchenId])
@@ -492,6 +496,7 @@ model DapurInduk {
   entitas      Entitas        @relation(fields: [entitasId], references: [id], onDelete: Restrict)
   sppg         Sppg?          @relation(fields: [sppgId], references: [id], onDelete: SetNull)
   titikLayanan TitikLayanan[]
+  notaList     Nota[]
 
   @@index([entitasId])
   @@index([status])
@@ -508,6 +513,8 @@ model Periode {
   isActive       Boolean  @default(true)
   createdAt      DateTime @default(now())
   updatedAt      DateTime @updatedAt
+
+  notaList Nota[]
 
   @@index([tanggalMulai, tanggalSelesai])
 }
@@ -545,6 +552,8 @@ model Pemasok {
   createdAt     DateTime     @default(now())
   updatedAt     DateTime     @updatedAt
 
+  notaList Nota[]
+
   @@index([jenis, pihakBerelasi])
 }
 
@@ -560,6 +569,7 @@ model BahanInduk {
   updatedAt  DateTime @updatedAt
 
   konversiSatuan KonversiSatuanBahan[]
+  notaList       Nota[]
 }
 
 model KonversiSatuanBahan {
@@ -590,7 +600,94 @@ model PosBiaya {
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
 
+  notaList Nota[]
+
   @@index([kelompokPos])
   @@index([lpdhSheet, lpdhBaris])
 }
+
+// ============================================================================
+// BUKU NOTA DAPUR SPPG (Tahap 3 — acuan kamus-data.md Bagian 8 & 9)
+// Catatan: Hanya mencatat buku belanja Yayasan (YYS). Tidak ada hapus;
+// koreksi selalu berupa baris baru (status = KOREKSI) yang menunjuk koreksiDariId.
+// Harga beli dan margin Koperasi (KOP) tidak pernah disimpan di tabel ini.
+// ============================================================================
+
+enum JenisNota {
+  RUTIN
+  TAMBAHAN
+}
+
+enum StatusNota {
+  DRAF
+  FINAL
+  KOREKSI
+}
+
+model Nota {
+  id                String     @id @default(cuid())
+  noNota            String     @unique
+  tglBelanja        DateTime
+  tglInput          DateTime   @default(now())
+  isTelat           Boolean    @default(false)
+  selisihHariInput  Int        @default(0)
+  periodeId         String
+  dapurId           String
+  pemasokId         String
+  bahanId           String?
+  posBiayaId        String
+  uraian            String
+  qty               Float
+  satuan            String
+  hargaSatuan       Int
+  total             Int
+  jenis             JenisNota  @default(RUTIN)
+  pencatatId        String
+  pencatatPeran     String
+  status            StatusNota @default(DRAF)
+  koreksiDariId     String?
+  koreksiDariNoNota String?
+  alasanKoreksi     String?
+  keterangan        String?
+  idempotencyKey    String?    @unique
+  importBatchId     String?
+  createdAt         DateTime   @default(now())
+  updatedAt         DateTime   @updatedAt
+
+  periode     Periode     @relation(fields: [periodeId], references: [id], onDelete: Restrict)
+  dapur       DapurInduk  @relation(fields: [dapurId], references: [id], onDelete: Restrict)
+  pemasok     Pemasok     @relation(fields: [pemasokId], references: [id], onDelete: Restrict)
+  bahan       BahanInduk? @relation(fields: [bahanId], references: [id], onDelete: Restrict)
+  posBiaya    PosBiaya    @relation(fields: [posBiayaId], references: [id], onDelete: Restrict)
+  pencatat    User        @relation("NotaPencatat", fields: [pencatatId], references: [id], onDelete: Restrict)
+  koreksiDari Nota?       @relation("NotaKoreksi", fields: [koreksiDariId], references: [id], onDelete: Restrict)
+  koreksiList Nota[]      @relation("NotaKoreksi")
+  buktiList   NotaBukti[]
+
+  @@index([dapurId, periodeId, tglBelanja])
+  @@index([dapurId, status])
+  @@index([dapurId, isTelat])
+  @@index([pemasokId])
+  @@index([posBiayaId])
+  @@index([koreksiDariId])
+  @@index([importBatchId])
+}
+
+// Penyimpanan privat foto bukti nota & barang (bukan tautan publik)
+model NotaBukti {
+  id           String   @id @default(cuid())
+  notaId       String
+  fileName     String
+  mimeType     String
+  sizeBytes    Int
+  data         Bytes
+  uploadedById String
+  createdAt    DateTime @default(now())
+
+  nota       Nota @relation(fields: [notaId], references: [id], onDelete: Restrict)
+  uploadedBy User @relation("NotaBuktiUploader", fields: [uploadedById], references: [id], onDelete: Restrict)
+
+  @@index([notaId])
+}
+
 
