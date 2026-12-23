@@ -154,8 +154,12 @@ model User {
   createdLogs       KitchenDailyLog[] @relation("LogCreator")
   verifiedLogs      KitchenDailyLog[] @relation("LogVerifier")
   createdReports    PeriodReport[]
-  notaDicatat       Nota[]            @relation("NotaPencatat")
-  notaBuktiDiunggah NotaBukti[]       @relation("NotaBuktiUploader")
+  notaDicatat          Nota[]            @relation("NotaPencatat")
+  notaBuktiDiunggah    NotaBukti[]       @relation("NotaBuktiUploader")
+  beritaAcaraDibuat    BeritaAcara[]     @relation("BaPembuat")
+  beritaAcaraDisetujui BeritaAcara[]     @relation("BaPenyetuju")
+  lpdhDisusun          LpdhPeriode[]     @relation("LpdhPenyusun")
+  lpdhDifinalisasi     LpdhPeriode[]     @relation("LpdhFinalisator")
 
   @@index([sppgId])
   @@index([kitchenId])
@@ -493,10 +497,14 @@ model DapurInduk {
   createdAt     DateTime    @default(now())
   updatedAt     DateTime    @updatedAt
 
-  entitas      Entitas        @relation(fields: [entitasId], references: [id], onDelete: Restrict)
-  sppg         Sppg?          @relation(fields: [sppgId], references: [id], onDelete: SetNull)
-  titikLayanan TitikLayanan[]
-  notaList     Nota[]
+  entitas       Entitas        @relation(fields: [entitasId], references: [id], onDelete: Restrict)
+  sppg          Sppg?          @relation(fields: [sppgId], references: [id], onDelete: SetNull)
+  titikLayanan  TitikLayanan[]
+  notaList      Nota[]
+  strukKatalog  StrukKatalog[]
+  strukTemplate StrukTemplate?
+  beritaAcara   BeritaAcara[]
+  lpdhPeriode   LpdhPeriode[]
 
   @@index([entitasId])
   @@index([status])
@@ -514,7 +522,9 @@ model Periode {
   createdAt      DateTime @default(now())
   updatedAt      DateTime @updatedAt
 
-  notaList Nota[]
+  notaList    Nota[]
+  beritaAcara BeritaAcara[]
+  lpdhPeriode LpdhPeriode[]
 
   @@index([tanggalMulai, tanggalSelesai])
 }
@@ -600,7 +610,8 @@ model PosBiaya {
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
 
-  notaList Nota[]
+  notaList     Nota[]
+  strukKatalog StrukKatalog[]
 
   @@index([kelompokPos])
   @@index([lpdhSheet, lpdhBaris])
@@ -688,6 +699,113 @@ model NotaBukti {
   uploadedBy User @relation("NotaBuktiUploader", fields: [uploadedById], references: [id], onDelete: Restrict)
 
   @@index([notaId])
+}
+
+// ============================================================================
+// MODUL STRUK OPERASIONAL, BERITA ACARA, & LPDH (Tahap 4 — Pilihan B)
+// Menggantikan repo struk-operasional & keluaran BA/LPDH mbg-keuangan di AppGizi.
+// Seluruh angka BA & LPDH dihasilkan dari tabel Nota per periode (bukan diketik).
+// ============================================================================
+
+enum StatusBeritaAcara {
+  DRAF
+  DISETUJUI
+}
+
+enum StatusLpdh {
+  DRAF
+  FINAL
+}
+
+model StrukKatalog {
+  id           String   @id @default(cuid())
+  dapurId      String?
+  nama         String
+  kategori     String
+  satuan       String
+  hargaDefault Int
+  posBiayaId   String
+  isActive     Boolean  @default(true)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  dapur    DapurInduk? @relation(fields: [dapurId], references: [id], onDelete: Restrict)
+  posBiaya PosBiaya    @relation(fields: [posBiayaId], references: [id], onDelete: Restrict)
+
+  @@index([dapurId, isActive])
+  @@index([posBiayaId])
+}
+
+model StrukTemplate {
+  id           String   @id @default(cuid())
+  dapurId      String   @unique
+  ukuranKertas String   @default("58mm")
+  namaToko     String
+  alamat       String   @default("")
+  telepon      String   @default("")
+  judulDokumen String   @default("STRUK BELANJA OPERASIONAL")
+  footer       String   @default("Terima kasih")
+  catatan      String   @default("")
+  updatedAt    DateTime @updatedAt
+
+  dapur DapurInduk @relation(fields: [dapurId], references: [id], onDelete: Restrict)
+}
+
+model BeritaAcara {
+  id              String            @id @default(cuid())
+  nomor           String            @unique
+  dapurId         String
+  periodeId       String
+  tanggalCetak    DateTime          @default(now())
+  status          StatusBeritaAcara @default(DRAF)
+  jumlahNota      Int
+  totalNominal    Int
+  kodeVerifikasi  String
+  snapshotJson    Json
+  catatan         String?
+  dibuatOlehId    String
+  disetujuiOlehId String?
+  disetujuiAt     DateTime?
+  createdAt       DateTime          @default(now())
+  updatedAt       DateTime          @updatedAt
+
+  dapur         DapurInduk @relation(fields: [dapurId], references: [id], onDelete: Restrict)
+  periode       Periode    @relation(fields: [periodeId], references: [id], onDelete: Restrict)
+  dibuatOleh    User       @relation("BaPembuat", fields: [dibuatOlehId], references: [id], onDelete: Restrict)
+  disetujuiOleh User?      @relation("BaPenyetuju", fields: [disetujuiOlehId], references: [id], onDelete: Restrict)
+
+  @@index([dapurId, periodeId])
+}
+
+model LpdhPeriode {
+  id                 String     @id @default(cuid())
+  nomor              String     @unique
+  dapurId            String
+  periodeId          String
+  status             StatusLpdh @default(DRAF)
+  totalPmSps         Int        @default(0)
+  totalBahanBaku     Int        @default(0)
+  totalOperasional   Int        @default(0)
+  totalRelawan       Int        @default(0)
+  totalInsentif      Int        @default(0)
+  totalBelanja       Int        @default(0)
+  jumlahNota         Int        @default(0)
+  jumlahNotaTelat    Int        @default(0)
+  kodeVerifikasi     String
+  catatan            String?
+  disusunOlehId      String
+  difinalisasiOlehId String?
+  difinalisasiAt     DateTime?
+  createdAt          DateTime   @default(now())
+  updatedAt          DateTime   @updatedAt
+
+  dapur            DapurInduk @relation(fields: [dapurId], references: [id], onDelete: Restrict)
+  periode          Periode    @relation(fields: [periodeId], references: [id], onDelete: Restrict)
+  disusunOleh      User       @relation("LpdhPenyusun", fields: [disusunOlehId], references: [id], onDelete: Restrict)
+  difinalisasiOleh User?      @relation("LpdhFinalisator", fields: [difinalisasiOlehId], references: [id], onDelete: Restrict)
+
+  @@unique([dapurId, periodeId])
+  @@index([periodeId, status])
 }
 
 
